@@ -1,0 +1,1651 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>pdfopt · 扫描 PDF 优化工具</title>
+<style>
+  :root{
+    --bg:#f5f6f8; --panel:#ffffff; --line:#e3e6eb; --line2:#eef0f3;
+    --text:#1c2128; --muted:#6b7482; --accent:#2f6feb; --accent-soft:#eaf1ff;
+    --ok:#12855b; --warn:#b26a00; --err:#c4362f; --shadow:0 1px 3px rgba(20,30,50,.07),0 6px 20px rgba(20,30,50,.05);
+    --radius:10px;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font:14px/1.5 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;}
+  button,input,select{font-family:inherit;font-size:inherit;color:inherit}
+  button{cursor:pointer}
+  .app{display:flex;flex-direction:column;height:100vh}
+
+  /* 顶栏 */
+  header{display:flex;align-items:center;gap:14px;padding:0 18px;height:56px;
+    background:var(--panel);border-bottom:1px solid var(--line);flex:none}
+  .logo{font-weight:700;font-size:16px;letter-spacing:.2px}
+  .logo span{color:var(--accent)}
+  .tag{font-size:11px;color:var(--muted);border:1px solid var(--line);
+    padding:2px 8px;border-radius:20px;background:var(--bg)}
+  .grow{flex:1}
+  .filebar{display:flex;gap:8px;align-items:center;min-width:0}
+  .filebar input[type=text]{width:300px;padding:7px 10px;border:1px solid var(--line);
+    border-radius:7px;background:var(--bg);outline:none}
+  .filebar input[type=text]:focus{border-color:var(--accent);background:#fff}
+  .btn{padding:7px 13px;border:1px solid var(--line);background:#fff;border-radius:7px;
+    font-weight:500;white-space:nowrap;transition:.15s}
+  .btn:hover{border-color:#bcc5d2;background:#fafbfc}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  .btn.primary:hover{background:#2560d0}
+  .btn:disabled{opacity:.5;cursor:not-allowed}
+  .btn.sm{padding:5px 10px;font-size:12px}
+
+  /* 主体三栏 */
+  main{display:flex;flex:1;min-height:0}
+  .left{width:318px;flex:none;background:var(--panel);border-right:1px solid var(--line);
+    overflow-y:auto;padding:14px 16px 40px}
+  .center{flex:1;min-width:0;display:flex;flex-direction:column;background:#e9ecf1}
+  .right{width:246px;flex:none;background:var(--panel);border-left:1px solid var(--line);
+    overflow-y:auto;padding:14px 16px 40px}
+
+  h3{font-size:12px;text-transform:uppercase;letter-spacing:.7px;color:var(--muted);
+    margin:18px 0 10px;font-weight:600}
+  h3:first-child{margin-top:2px}
+  .group{background:var(--bg);border:1px solid var(--line2);border-radius:var(--radius);
+    padding:11px 12px;margin-bottom:10px}
+  /* 开关关闭：整组只做轻微底纹/虚线区分，不再整体降透明度，
+     否则「为何不可用」的提示文字也会跟着看不清；具体控件由 disabled 精确表达。 */
+  .group.off{background:#f7f8fa;border-style:dashed}
+  .group-head{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+  .group-head label{font-weight:600;font-size:13px;flex:1;cursor:pointer}
+  .desc{font-size:11px;color:var(--muted);margin:-4px 0 9px;line-height:1.45}
+
+  /* 开关 */
+  .sw{position:relative;width:34px;height:19px;flex:none}
+  .sw input{opacity:0;width:0;height:0}
+  .sw i{position:absolute;inset:0;background:#cbd2dc;border-radius:20px;transition:.2s}
+  .sw i:before{content:"";position:absolute;width:15px;height:15px;left:2px;top:2px;
+    background:#fff;border-radius:50%;transition:.2s;box-shadow:0 1px 2px rgba(0,0,0,.2)}
+  .sw input:checked + i{background:var(--accent)}
+  .sw input:checked + i:before{transform:translateX(15px)}
+
+  .row{display:flex;align-items:center;gap:9px;margin:9px 0}
+  .row label{font-size:12px;color:var(--muted);width:80px;flex:none}
+  .row input[type=range]{flex:1;min-width:0;accent-color:var(--accent);height:4px}
+  .row .num{width:52px;padding:3px 5px;border:1px solid var(--line);border-radius:5px;
+    text-align:right;background:#fff;font-variant-numeric:tabular-nums;font-size:12px}
+  .row .unit{font-size:11px;color:var(--muted);width:16px}
+  select{width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:#fff}
+
+  .presets{display:flex;flex-wrap:wrap;gap:6px}
+  .chip{padding:5px 10px;border:1px solid var(--line);border-radius:20px;background:#fff;
+    font-size:12px;transition:.15s}
+  .chip:hover{border-color:var(--accent);color:var(--accent)}
+  .chip.active{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:600}
+
+  /* 预览工具条 */
+  .toolbar{display:flex;align-items:center;gap:8px;padding:9px 14px;background:var(--panel);
+    border-bottom:1px solid var(--line);flex:none;flex-wrap:wrap}
+  .toolbar .sep{width:1px;height:20px;background:var(--line);margin:0 2px}
+  .pager{display:flex;align-items:center;gap:6px}
+  .pager input{width:58px;padding:5px 6px;border:1px solid var(--line);border-radius:6px;text-align:center}
+  .zoom{padding:5px 9px;border:1px solid var(--line);background:#fff;border-radius:6px;font-size:12px}
+  .viewmode{display:flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+  .viewmode button{border:0;background:#fff;padding:5px 11px;font-size:12px}
+  .viewmode button.on{background:var(--accent);color:#fff}
+  .spin{display:inline-block;width:13px;height:13px;border:2px solid var(--line);
+    border-top-color:var(--accent);border-radius:50%;animation:sp .7s linear infinite;vertical-align:-2px}
+  @keyframes sp{to{transform:rotate(360deg)}}
+
+  /* 预览画布区 */
+  .stage{flex:1;overflow:auto;position:relative;display:flex;align-items:flex-start;
+    justify-content:center;padding:22px}
+  .stage.split{cursor:col-resize}
+  .pagebox{position:relative;background:#fff;box-shadow:var(--shadow);line-height:0;flex:none}
+  .pagebox img{display:block;max-width:none}
+  .pagebox .after{position:absolute;top:0;left:0;overflow:hidden;height:100%;width:100%}
+  .pagebox .after img{max-width:none}
+  .divider{position:absolute;top:0;bottom:0;width:2px;background:var(--accent);
+    box-shadow:0 0 0 1px rgba(255,255,255,.7);pointer-events:none;z-index:5}
+  .divider:before{content:"⇆";position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+    width:26px;height:26px;background:var(--accent);color:#fff;border-radius:50%;
+    display:grid;place-items:center;font-size:13px;line-height:1;box-shadow:var(--shadow)}
+  .badge{position:absolute;top:9px;padding:3px 9px;background:rgba(28,33,40,.72);color:#fff;
+    font-size:11px;border-radius:5px;line-height:1.5;z-index:6}
+  .badge.l{left:9px}.badge.r{right:9px}
+  .empty{margin:auto;text-align:center;color:var(--muted);max-width:420px;padding:40px}
+  .empty .big{font-size:42px;margin-bottom:12px;opacity:.35}
+  .empty code{background:var(--panel);padding:2px 6px;border-radius:4px;font-size:12px}
+
+  /* 右栏 / 导出 */
+  .stat{display:flex;justify-content:space-between;font-size:12px;padding:6px 0;
+    border-bottom:1px dashed var(--line2)}
+  .stat b{font-variant-numeric:tabular-nums;font-weight:600}
+  .out-input{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:6px;
+    background:var(--bg);font-size:12px;margin:4px 0 9px}
+  .progress{height:7px;background:var(--line2);border-radius:10px;overflow:hidden;margin:10px 0 6px}
+  .progress i{display:block;height:100%;background:var(--accent);width:0;transition:width .3s}
+  .msg{font-size:12px;color:var(--muted);min-height:32px;line-height:1.5}
+  .msg.ok{color:var(--ok)}.msg.err{color:var(--err)}
+  .note{font-size:11.5px;color:var(--muted);background:var(--bg);border:1px solid var(--line2);
+    border-left:3px solid var(--accent);border-radius:0 7px 7px 0;padding:9px 11px;line-height:1.6}
+  .verify-result{font-size:12px;margin-top:8px;padding:8px 10px;border-radius:6px;line-height:1.5}
+  .verify-result.ok{background:#e8f6ef;color:var(--ok)}
+  .verify-result.bad{background:#fdecea;color:var(--err)}
+  .cfgjson{width:100%;height:120px;font:11px/1.45 ui-monospace,Consolas,monospace;
+    border:1px solid var(--line);border-radius:6px;padding:8px;background:var(--bg);resize:vertical}
+
+  /* 手动切边：四边输入网格 */
+  .mgroup{border-top:1px dashed var(--line);padding-top:9px;margin-top:10px}
+  .mgroup-title{font-size:12px;font-weight:600;margin-bottom:5px}
+  .mgroup-title small{font-weight:400;color:var(--muted);font-size:11px}
+  .mgrid{display:grid;grid-template-columns:1fr 1fr 1fr;
+    grid-template-areas:". top ." "left mid right" ". bottom .";gap:5px;align-items:center}
+  .mgrid .cell{display:flex;align-items:center;gap:3px;min-width:0}
+  .mgrid .cell span{font-size:11px;color:var(--muted);flex:none;width:14px}
+  .mgrid input{width:100%;min-width:0;padding:4px 3px;border:1px solid var(--line);
+    border-radius:5px;text-align:center;background:#fff;font-size:12px;
+    font-variant-numeric:tabular-nums}
+  .mgrid input:focus{border-color:var(--accent);outline:none}
+  .mgrid .c-top{grid-area:top}.mgrid .c-left{grid-area:left}
+  .mgrid .c-right{grid-area:right}.mgrid .c-bottom{grid-area:bottom}
+  .mgrid .c-mid{grid-area:mid;text-align:center;font-size:10px;color:var(--accent);
+    background:var(--accent-soft);border-radius:5px;padding:7px 2px;line-height:1.25}
+  .crophint{font-size:11px;color:var(--accent);background:var(--accent-soft);
+    border-radius:5px;padding:5px 8px;margin:6px 0 2px;line-height:1.45}
+  .crop-actions{display:flex;flex-wrap:wrap;gap:5px;margin-top:10px}
+  .crop-actions .chip{font-size:11px;padding:4px 8px}
+
+  /* 处理流程：分组、箭头、条件提示 */
+  .pipeline-note{font-size:11px;line-height:1.65;color:var(--text);background:var(--accent-soft);
+    border:1px solid var(--line2);border-radius:8px;padding:8px 10px;margin:14px 0 10px}
+  .pipeline-note b{font-weight:600}
+  .stage-box{border:1px solid var(--line);border-radius:12px;padding:0 10px 4px;
+    margin-bottom:2px;background:#fcfdff}
+  .stage-box.b{background:#fbfdfb;border-color:#dce9df}
+  .stage-box.c{background:#fffdf8;border-color:#eee2cc}
+  .stage-head{display:flex;align-items:center;gap:7px;margin:10px -10px 2px;
+    padding:8px 10px;border-bottom:1px solid var(--line2)}
+  .stage-head b{font-size:13px;font-weight:600}
+  .stage-head small{margin-left:auto;color:var(--muted);font-size:11px}
+  .stage-tag{font-size:10px;font-weight:600;color:#fff;background:var(--accent);
+    border-radius:4px;padding:2px 6px;letter-spacing:.2px}
+  .stage-box.b .stage-tag{background:#3f8f63}
+  .stage-box.c .stage-tag{background:#a9781f}
+  .stage-box h3{margin:12px 0 8px}
+  .step-arrow{height:13px;position:relative;margin:-5px 0 4px}
+  .step-arrow:before{content:"";position:absolute;left:50%;top:0;width:1px;height:8px;background:var(--line)}
+  .step-arrow:after{content:"";position:absolute;left:50%;top:6px;width:5px;height:5px;
+    border-right:1.5px solid var(--accent);border-bottom:1.5px solid var(--accent);
+    transform:translateX(-50%) rotate(45deg)}
+  .flow-arrow{display:flex;flex-direction:column;align-items:center;gap:1px;
+    margin:9px 0 7px;color:var(--muted);font-size:11px}
+  .flow-arrow b{font-size:16px;line-height:1;color:var(--accent);font-weight:400}
+
+  /* 处理流程：预览区顶部的横向可拖动节点条 */
+  .flow-card{background:linear-gradient(180deg,#fff 0%,#fbfcff 100%);
+    border:1px solid var(--line);border-radius:12px;margin:10px 12px 0;
+    box-shadow:var(--shadow);flex:none;overflow:hidden}
+  .flow-head{display:flex;align-items:center;gap:9px;padding:8px 13px 2px}
+  .flow-head .flow-logo{width:24px;height:24px;border-radius:7px;display:grid;place-items:center;
+    background:linear-gradient(145deg,#6e9bff,#2f6feb);color:#fff;flex:none}
+  .flow-head .flow-logo svg{width:15px;height:15px}
+  .flow-head b{font-size:13px}
+  .flow-head small{display:block;font-size:10px;color:var(--muted);font-weight:400}
+  .flow-head .grow{flex:1}
+  .flow-tip{font-size:10.5px;line-height:1.5;color:var(--muted);padding:1px 13px 6px}
+  .flow-scroll{overflow-x:auto;overflow-y:hidden;padding:2px 13px 10px;scrollbar-width:thin}
+  .flow-scroll::-webkit-scrollbar{height:6px}
+  .flow-scroll::-webkit-scrollbar-thumb{background:#cbd2dc;border-radius:6px}
+  .flow-list{display:flex;align-items:stretch;width:100%;min-width:846px}
+  .flow-node{position:relative;flex:1 1 0;min-width:72px;max-width:92px;display:flex;flex-direction:column;
+    align-items:center;gap:3px;background:#fff;border:1px solid var(--line);
+    border-radius:10px;padding:6px 5px 4px;cursor:grab;
+    transition:border-color .12s,background .12s,box-shadow .12s,transform .12s;user-select:none}
+  .flow-node:hover{border-color:var(--n2,var(--accent));transform:translateY(-2px);
+    box-shadow:0 4px 12px rgba(20,30,50,.13)}
+  .flow-node.dragging{opacity:.35;cursor:grabbing;transform:none}
+  .flow-node.dragover{border-color:var(--accent);border-style:dashed;background:var(--accent-soft);transform:none}
+  .flow-node.fixed{background:#fffdf8;border-style:dashed;cursor:default}
+  .flow-node.fixed:hover{border-color:#d8c69c;box-shadow:none;transform:none}
+  .flow-node .grip{position:absolute;right:4px;top:2px;font-size:10px;color:#b9c1cc;line-height:1}
+  .flow-node .no{position:absolute;left:-5px;top:-5px;width:19px;height:19px;border-radius:50%;
+    display:grid;place-items:center;font-size:10px;font-weight:700;color:#fff;
+    background:var(--n2,var(--accent));box-shadow:0 1px 3px rgba(20,30,50,.18)}
+  .flow-node .ico{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;color:#fff;
+    background:linear-gradient(145deg,var(--n1,var(--accent)),var(--n2,var(--accent)));
+    box-shadow:0 3px 8px rgba(20,30,50,.16)}
+  .flow-node .ico svg{width:21px;height:21px}
+  .flow-node .nm{font-size:10.5px;font-weight:600;line-height:1.25;text-align:center;
+    min-height:28px;display:flex;align-items:center;justify-content:center;color:var(--text)}
+  .flow-node .flow-state{font-size:9px;padding:0 4px;max-width:82px;border-radius:4px;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.6}
+  .flow-node .mv{display:flex;gap:2px;line-height:1}
+  .flow-node .mv button{border:0;background:var(--bg);color:#8490a0;padding:0 5px;font-size:12px;
+    height:15px;border-radius:3px;line-height:13px}
+  .flow-node .mv button:hover:not(:disabled){color:var(--accent);background:var(--accent-soft)}
+  .flow-node .mv button:disabled{opacity:.25;cursor:not-allowed}
+  .flow-link{width:14px;flex:0 0 14px;display:grid;place-items:center;color:#a9b3c1;font-size:14px;
+    line-height:1;pointer-events:none}
+  .flow-changed{font-size:10px;color:var(--warn);padding:0 13px 8px;display:none}
+  .flow-changed.show{display:block}
+  .icon-defs{position:absolute;width:0;height:0;overflow:hidden}
+  .hint{font-size:11px;line-height:1.55;color:#8a5a00;background:#fff8e8;
+    border-left:3px solid #e0a53a;border-radius:0 5px 5px 0;padding:6px 8px;margin:8px 0 0}
+  .hint.info{color:#2459b8;background:var(--accent-soft);border-left-color:var(--accent)}
+  /* 条件不成立的控件：真正 disabled，并给出「不生效」小标签与悬停原因 */
+  .row.na,.group-head.na,.mgroup.na{opacity:.55}
+  .na-tag{font-size:9px;font-weight:600;color:#9a5a10;background:#fff0d8;
+    border-radius:3px;padding:0 4px;margin-left:5px;white-space:nowrap;cursor:help}
+  .na-label{font-size:10px;color:var(--muted)}
+  input:disabled,select:disabled,button:disabled{cursor:not-allowed}
+  input:disabled,select:disabled{background:#eceff3!important;color:#949ca8;
+    border-color:#dde1e7!important;box-shadow:none}
+  input[type=range]:disabled{opacity:.45}
+  .sw input:disabled + i{opacity:.4;filter:grayscale(.7)}
+  /* 每个功能标题右侧的当前状态徽标 */
+  .state{float:right;font-size:10px;font-weight:600;letter-spacing:0;text-transform:none;
+    border-radius:4px;padding:1px 7px;line-height:1.7;color:#fff;background:#aeb5bf;
+    white-space:nowrap;margin-left:6px}
+  .group-head .state{flex:none}
+  .state.on{background:#12855b}
+  .state.off{background:#aeb5bf}
+  .state.skip{background:#c0780e}
+  .state.part{background:#2f6feb}
+  .state.none{background:#8d949e}
+</style>
+</head>
+<body>
+<!-- 流程节点图标：内联 SVG，随 exe 一起分发，无外部资源 -->
+<svg class="icon-defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="ic-flow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="5" cy="12" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="19" cy="18" r="2"/>
+    <path d="M7 11l10-4M7 13l10 4"/>
+  </symbol>
+  <symbol id="ic-gamma" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M4 20V4M4 20h16"/><path d="M6 17c3-.8 4.6-9 8.4-9 2.2 0 3.4 3.2 5.6 3.2"/>
+  </symbol>
+  <symbol id="ic-levels" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none"/>
+  </symbol>
+  <symbol id="ic-binarize" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+    <rect x="3" y="3" width="8" height="8" rx="1" fill="currentColor"/><rect x="13" y="3" width="8" height="8" rx="1"/>
+    <rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1" fill="currentColor"/>
+  </symbol>
+  <symbol id="ic-despeckle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M11 2.5l1.7 5.3 5.3 1.7-5.3 1.7L11 16.5 9.3 11.2 4 9.5l5.3-1.7L11 2.5z" fill="currentColor"/>
+    <circle cx="18.5" cy="17.5" r="1.6" fill="currentColor"/><circle cx="5" cy="18.5" r="1" fill="currentColor"/>
+  </symbol>
+  <symbol id="ic-bold" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">
+    <path d="M7 3.5h5.6a4.3 4.3 0 0 1 0 8.6H7z" fill="currentColor"/>
+    <path d="M7 12.1h6.3a4.4 4.4 0 0 1 0 8.8H7z" fill="currentColor"/>
+  </symbol>
+  <symbol id="ic-deskew" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="5" y="2.8" width="13" height="17" rx="2" transform="rotate(-8 11.5 11.3)"/>
+    <path d="M8.6 8h7M8.2 12h6.4M7.8 16h5.6"/><path d="M3 21h18"/>
+  </symbol>
+  <symbol id="ic-crop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M6 2.5v13a2 2 0 0 0 2 2h13"/><path d="M2.5 6h13a2 2 0 0 1 2 2v13"/>
+  </symbol>
+  <symbol id="ic-ruler" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="2" y="7" width="20" height="10" rx="2"/><path d="M6 7v4M10 7v3M14 7v4M18 7v3"/>
+  </symbol>
+  <symbol id="ic-fit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M9 3H3v6M15 3h6v6M21 15v6h-6M3 15v6h6"/><rect x="8" y="8" width="8" height="8" rx="1"/>
+  </symbol>
+  <symbol id="ic-encode" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M6 2.5h8l4 4v15H6z"/><path d="M14 2.5v4.5h4"/><path d="M9 13h6M9 17h6"/>
+  </symbol>
+</svg>
+<div class="app">
+  <header>
+    <div class="logo">pdf<span>opt</span></div>
+    <span class="tag">扫描 PDF 优化 · Go</span>
+    <div class="grow"></div>
+    <div class="filebar">
+      <input type="text" id="pathInput" placeholder="PDF 绝对路径，或点右侧选择文件">
+      <button class="btn" id="btnBrowse">选择文件…</button>
+      <input type="file" id="fileInput" accept="application/pdf,.pdf" hidden>
+      <button class="btn primary" id="btnOpen">加载</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- 左：参数 -->
+    <aside class="left">
+      <h3>预设方案</h3>
+      <div class="presets" id="presets"></div>
+
+      <div class="pipeline-note">
+        处理顺序自左向右：<b>输入 → 像素增强 → 几何调整 → 编码输出</b>。
+        编号已与实际执行顺序一致；顶部横向流程条的箭头表示数据流向，后一步会改变前一步的观感。
+        几何阶段从 <b>6 · 页面纠偏</b> 开始：先把页面转正，再做切边与适配。
+        输入层的「0 · 首页封面不处理」是一条<b>旁路</b>：命中的页面直接跳到编码输出。
+        <br>标题右侧<b>徽标</b>标明当前状态（生效 / 已关闭 / 本页跳过）；开关关闭或前置条件不满足时，
+        组内参数会<b>置为不可调并标注「不生效」</b>，悬停可见原因。数值仍保留，重新打开即恢复。
+        「检测 / 自动填入」是分析工具，始终可用，会按需自动打开对应开关。
+        <br>提示中的「第 N 步」是功能固定编号（默认顺序）；<b>当前真实执行顺序以顶部流程条为准</b>。
+      </div>
+
+      <div class="stage-box">
+        <div class="stage-head"><span class="stage-tag">输入</span><b>源图像</b><small>管线起点</small></div>
+        <div class="group" id="g-input">
+          <div class="desc">MuPDF 渲染扫描页，此处的分辨率决定后续所有步骤。</div>
+          <div class="row"><label>渲染 DPI</label><input type="number" class="num" id="dpi" style="width:72px" min="0" step="1"><span class="unit" style="width:auto;color:var(--muted);font-size:11px">0=原生</span></div>
+          <div class="hint info" id="hintDpi">推荐 0：使用扫描页原生分辨率且命中缓存，调参预览更快。</div>
+        </div>
+
+        <div style="border-top:1px dashed var(--line);margin:13px 0 2px"></div>
+        <div class="group" id="g-cover">
+          <div class="group-head">
+            <label for="coverPassthrough">0 · 首页封面不处理<span class="state" id="st-cover">—</span></label>
+            <span class="sw"><input type="checkbox" id="coverPassthrough"><i></i></span>
+          </div>
+          <div class="desc">封面/扉页常为彩色或深底，二值化会压成整块黑。开启后前 N 页<b>保留原始彩色</b>，跳过第 1~8 步（灰度化、增强、二值化、加粗、纠偏、切边全部不执行；除非单独勾选「封面直通页也纠偏」）。</div>
+          <div class="row" id="rowCoverCount"><label>前 N 页</label><input type="number" class="num" id="coverPageCount" min="1" max="50" step="1" style="width:52px"><span class="unit" style="width:auto;color:var(--muted);font-size:11px">从 PDF 第 1 页起</span></div>
+          <div class="group-head" style="margin-top:10px;margin-bottom:2px">
+            <label for="coverKeepOriginalSize" style="font-size:12px;font-weight:500">封面保持原始尺寸</label>
+            <span class="sw"><input type="checkbox" id="coverKeepOriginalSize"><i></i></span>
+          </div>
+          <div class="desc" style="margin:0 0 6px">勾选后连第 9 步页面适配也跳过，PDF 中该页尺寸随原图，可能与正文页不同。</div>
+          <div class="hint info" id="hintCover">未启用：全部页面走同一条处理管线。</div>
+        </div>
+      </div>
+
+      <div class="flow-arrow"><span>封面直通页 → 直接到编码；其余页 → 先校正灰度</span><b>↓</b></div>
+
+      <div class="stage-box">
+        <div class="stage-head"><span class="stage-tag">阶段 A</span><b>像素增强</b><small>1–5 · 只改灰度值</small></div>
+
+        <h3>1 · 伽马校正<span class="state" id="st-gamma">—</span></h3>
+        <div class="group" id="g-gamma">
+          <div class="desc">用 256 级 LUT 做幂律映射，调整扫描件整体明暗。</div>
+          <div class="row"><label>伽马值</label>
+            <input type="range" id="gamma" min="0.2" max="3" step="0.05">
+            <input type="number" class="num" id="gamma_n" min="0.2" max="3" step="0.05"></div>
+          <div class="hint info" id="hintGamma">γ&gt;1 提亮（把灰底提白），γ&lt;1 压暗，1.0 不变。开启第 3 步二值化后，它主要改变阈值附近像素的黑白归属，而不是「让字更黑」。</div>
+        </div>
+        <div class="step-arrow"></div>
+
+        <h3>2 · 色阶 / 加黑<span class="state" id="st-levels">—</span></h3>
+        <div class="group" id="g-levels">
+          <div class="group-head">
+            <label for="levelsEnabled">启用色阶拉伸</label>
+            <span class="sw"><input type="checkbox" id="levelsEnabled"><i></i></span>
+          </div>
+          <div class="desc">把黑/白场之间的灰阶线性拉伸，再叠加压暗中间调的幂曲线。</div>
+          <div class="row" id="rowBlackPoint"><label>黑场</label><input type="range" id="blackPoint" min="0" max="200" step="1"><input type="number" class="num" id="blackPoint_n"></div>
+          <div class="row" id="rowWhitePoint"><label>白场</label><input type="range" id="whitePoint" min="40" max="255" step="1"><input type="number" class="num" id="whitePoint_n"></div>
+          <div class="row"><label>加黑强度</label><input type="range" id="darken" min="0" max="1" step="0.05"><input type="number" class="num" id="darken_n" step="0.05"></div>
+          <div class="hint info" id="hintLevels">加黑强度独立生效；关闭色阶拉伸时黑场/白场不参与运算。</div>
+        </div>
+        <div class="step-arrow"></div>
+
+        <h3>3 · 黑白二值化<span class="state" id="st-bin">—</span></h3>
+        <div class="group" id="g-bin">
+          <div class="group-head">
+            <label for="binarize">启用二值化</label>
+            <span class="sw"><input type="checkbox" id="binarize"><i></i></span>
+          </div>
+          <div class="desc">输出纯黑白，墨水屏对比度最佳；开启后灰度层次只剩 0 / 255。</div>
+          <div class="row"><label>方法</label>
+            <select id="binarizeMethod" style="flex:1;width:auto">
+              <option value="otsu">Otsu 自动阈值</option>
+              <option value="fixed">固定阈值</option>
+              <option value="adaptive">自适应（去阴影）</option>
+            </select></div>
+          <div class="row" id="rowBinThresh"><label>固定阈值</label><input type="range" id="binarizeThresh" min="0" max="255" step="1"><input type="number" class="num" id="binarizeThresh_n"></div>
+          <div class="row" id="rowAdaptWin"><label>局部窗口</label><input type="range" id="adaptiveWindow" min="7" max="121" step="2"><input type="number" class="num" id="adaptiveWindow_n"></div>
+          <div class="row" id="rowAdaptBias"><label>自适应偏置</label><input type="range" id="adaptiveBias" min="0" max="40" step="1"><input type="number" class="num" id="adaptiveBias_n"></div>
+          <div class="group-head" style="margin-top:12px;margin-bottom:2px">
+            <label for="inkGuard" style="font-size:12px;font-weight:500">深色封面保护</label>
+            <span class="sw"><input type="checkbox" id="inkGuard"><i></i></span>
+          </div>
+          <div class="desc" style="margin:0 0 6px">防止深色封面/彩页被整页判黑，仅 Otsu 生效。</div>
+          <div class="row" id="rowInkRatio"><label>最大墨迹比</label><input type="range" id="maxInkRatio" min="0.05" max="0.8" step="0.05"><input type="number" class="num" id="maxInkRatio_n" step="0.05"></div>
+          <div class="hint info" id="hintBin">三种阈值方法互斥，只有对应参数参与运算。</div>
+        </div>
+        <div class="step-arrow"></div>
+
+        <h3>4 · 去噪<span class="state" id="st-despeckle">—</span></h3>
+        <div class="group" id="g-despeckle">
+          <div class="desc">中值滤波去孤立噪点。在第 3 步二值化<b>之后</b>执行，此时像素只有 0 / 255，孤立黑白点会被邻域中值抹掉。</div>
+          <div class="row"><label>核半径</label><input type="range" id="despeckle" min="0" max="3" step="1"><input type="number" class="num" id="despeckle_n"></div>
+          <div class="hint info" id="hintDespeckle">0 关闭；半径越大越慢。</div>
+        </div>
+        <div class="step-arrow"></div>
+
+        <h3>5 · 文字加粗<span class="state" id="st-bold">—</span></h3>
+        <div class="group" id="g-bold">
+          <div class="group-head">
+            <label for="boldEnabled">笔画加粗</label>
+            <span class="sw"><input type="checkbox" id="boldEnabled"><i></i></span>
+          </div>
+          <div class="desc">对黑色笔画做形态学膨胀，在第 3 步二值化、第 4 步去噪之后执行。</div>
+          <div class="row"><label>膨胀半径</label><input type="range" id="boldRadius" min="1" max="3" step="1"><input type="number" class="num" id="boldRadius_n"></div>
+          <div class="hint info" id="hintBold">加粗会扩大内容包围盒，直接影响第 7 步自动切边的边界。</div>
+        </div>
+      </div>
+
+      <div class="flow-arrow"><span>灰度已定 · 接下来改变页面尺寸</span><b>↓</b></div>
+
+      <div class="stage-box b">
+        <div class="stage-head"><span class="stage-tag">阶段 B</span><b>几何调整</b><small>6–9 · 转正、裁切与适配</small></div>
+
+        <h3>6 · 页面纠偏（倾斜校正）<span class="state" id="st-deskew">—</span></h3>
+        <div class="group" id="g-deskew">
+          <div class="group-head">
+            <label for="deskewEnabled">启用页面纠偏</label>
+            <span class="sw"><input type="checkbox" id="deskewEnabled"><i></i></span>
+          </div>
+          <div class="desc">逐页检测文字行/文字列的倾斜角并旋转校正。排在所有切边之前，旋转产生的白色三角区交给第 7 步自动切边去掉；白底填充，不丢四角内容。</div>
+          <div class="row"><label>模式</label>
+            <select id="deskewMode" style="flex:1;width:auto">
+              <option value="auto">自动检测（逐页）</option>
+              <option value="manual">仅手动角度</option>
+              <option value="autoManual">自动 + 手动微调</option>
+            </select></div>
+          <div class="row" id="rowDeskewMaxAngle"><label>搜索范围</label><input type="range" id="deskewMaxAngle" min="0.5" max="15" step="0.5"><input type="number" class="num" id="deskewMaxAngle_n" step="0.5"><span class="unit" style="width:auto">±°</span></div>
+          <div class="row" id="rowDeskewStep"><label>粗搜步长</label><input type="range" id="deskewStep" min="0.1" max="2" step="0.1"><input type="number" class="num" id="deskewStep_n" step="0.1"><span class="unit" style="width:auto">°</span></div>
+          <div class="row" id="rowDeskewThreshold"><label>墨迹阈值</label><input type="range" id="deskewThreshold" min="30" max="254" step="1"><input type="number" class="num" id="deskewThreshold_n"></div>
+          <div class="row"><label>应用方式</label>
+            <select id="deskewPageMode" style="flex:1;width:auto">
+              <option value="all">所有页统一</option>
+              <option value="oddEven">奇 / 偶页分别设置</option>
+            </select></div>
+          <div class="row" id="rowDeskewAngle"><label>手动角度</label><input type="number" class="num" id="deskewAngle" step="0.01" style="width:72px"><span class="unit" style="width:auto;color:var(--muted);font-size:11px">正值逆时针</span></div>
+          <div class="row" id="rowDeskewAngleOdd"><label>奇数页角度</label><input type="number" class="num" id="deskewAngleOdd" step="0.01" style="width:72px"><span class="unit" style="width:auto">°</span></div>
+          <div class="row" id="rowDeskewAngleEven"><label>偶数页角度</label><input type="number" class="num" id="deskewAngleEven" step="0.01" style="width:72px"><span class="unit" style="width:auto">°</span></div>
+          <div class="group-head" style="margin-top:10px;margin-bottom:2px">
+            <label for="deskewKeepSize" style="font-size:12px;font-weight:500">保持原尺寸（可能裁掉四角）</label>
+            <span class="sw"><input type="checkbox" id="deskewKeepSize"><i></i></span>
+          </div>
+          <div class="desc" style="margin:0 0 6px">默认关闭：按旋转外接矩形扩展画布，不裁掉任何内容；页面会略变大，通常由第 9 步统一尺寸。</div>
+          <div class="group-head" style="margin-top:10px;margin-bottom:2px">
+            <label for="deskewCover" style="font-size:12px;font-weight:500">封面直通页也纠偏</label>
+            <span class="sw"><input type="checkbox" id="deskewCover"><i></i></span>
+          </div>
+          <div class="desc" style="margin:0 0 6px">默认关闭，保持「0 · 首页封面不处理」的原样语义；打开后仅对封面做彩色旋转，不做增强或切边。</div>
+          <div class="crophint" id="deskewHint">加载 PDF 后可检测当前页倾斜角</div>
+          <div class="crop-actions">
+            <button class="chip" id="btnDeskewDetect">检测当前页</button>
+            <button class="chip" id="btnDeskewDetectBoth">奇偶页检测并固定</button>
+            <button class="chip" id="btnDeskewFill">检测值 → 手动角度</button>
+          </div>
+          <div class="desc" id="deskewMsg" style="margin:7px 0 0;min-height:15px"></div>
+          <div class="hint info" id="hintDeskew">自动模式逐页检测，手动角度不参与运算。</div>
+          <div class="hint">角度符号：<b>正值 = 逆时针旋转</b>（把右侧偏低的行抬平），负值 = 顺时针。开启第 3 步二值化时，旋转插值产生的灰边会自动重二值化，输出仍是纯黑白。</div>
+        </div>
+        <div class="step-arrow"></div>
+
+        <h3>7 · 自动切边（去白边）<span class="state" id="st-crop">—</span></h3>
+        <div class="group" id="g-crop">
+          <div class="group-head">
+            <label for="cropEnabled">启用自动切边</label>
+            <span class="sw"><input type="checkbox" id="cropEnabled"><i></i></span>
+          </div>
+          <div class="desc">按行/列投影定位正文边界，去掉扫描白边。</div>
+          <div class="row"><label>内容阈值</label><input type="range" id="cropThreshold" min="60" max="254" step="1"><input type="number" class="num" id="cropThreshold_n"></div>
+          <div class="row"><label>保留边距</label><input type="range" id="cropPadding" min="0" max="120" step="2"><input type="number" class="num" id="cropPadding_n"></div>
+          <div class="row"><label>最小像素</label><input type="range" id="cropMinPixels" min="1" max="100" step="1"><input type="number" class="num" id="cropMinPixels_n"></div>
+          <div class="hint info" id="hintCrop">投影基于第 6 步纠偏后的图像；二值化、加粗、印章与旋转白角都会改变边界。</div>
+        </div>
+        <div class="step-arrow"></div>
+
+        <h3>8 · 手动切边（可区分奇偶页）<span class="state" id="st-manual">—</span></h3>
+        <div class="group" id="g-manual">
+          <div class="group-head">
+            <label for="manualCropEnabled">启用手动切边</label>
+            <span class="sw"><input type="checkbox" id="manualCropEnabled"><i></i></span>
+          </div>
+          <div class="desc">四边各填裁切量：<b>正数裁掉，负数补白</b>。可与自动切边叠加（先自动、后手动）。</div>
+          <div class="row"><label>单位</label>
+            <select id="manualCropUnit" style="flex:1;width:auto">
+              <option value="px">像素 px</option>
+              <option value="percent">百分比 %</option>
+            </select></div>
+          <div class="row"><label>应用方式</label>
+            <select id="manualCropPageMode" style="flex:1;width:auto">
+              <option value="all">所有页统一</option>
+              <option value="oddEven">奇 / 偶页分别设置</option>
+            </select></div>
+          <div class="crophint" id="cropHint">加载 PDF 后可查看当前页所属分组</div>
+
+          <div class="mgroup" id="grpAll">
+            <div class="mgroup-title">所有页</div>
+            <div class="mgrid">
+              <div class="cell c-top"><span>上</span><input type="number" step="any" id="manualCropAll_top"></div>
+              <div class="cell c-left"><span>左</span><input type="number" step="any" id="manualCropAll_left"></div>
+              <div class="c-mid">页面</div>
+              <div class="cell c-right"><span>右</span><input type="number" step="any" id="manualCropAll_right"></div>
+              <div class="cell c-bottom"><span>下</span><input type="number" step="any" id="manualCropAll_bottom"></div>
+            </div>
+          </div>
+
+          <div class="mgroup" id="grpOdd">
+            <div class="mgroup-title">奇数页 <small>PDF 第 1、3、5… 页</small></div>
+            <div class="mgrid">
+              <div class="cell c-top"><span>上</span><input type="number" step="any" id="manualCropOdd_top"></div>
+              <div class="cell c-left"><span>左</span><input type="number" step="any" id="manualCropOdd_left"></div>
+              <div class="c-mid">页面</div>
+              <div class="cell c-right"><span>右</span><input type="number" step="any" id="manualCropOdd_right"></div>
+              <div class="cell c-bottom"><span>下</span><input type="number" step="any" id="manualCropOdd_bottom"></div>
+            </div>
+          </div>
+
+          <div class="mgroup" id="grpEven">
+            <div class="mgroup-title">偶数页 <small>PDF 第 2、4、6… 页</small></div>
+            <div class="mgrid">
+              <div class="cell c-top"><span>上</span><input type="number" step="any" id="manualCropEven_top"></div>
+              <div class="cell c-left"><span>左</span><input type="number" step="any" id="manualCropEven_left"></div>
+              <div class="c-mid">页面</div>
+              <div class="cell c-right"><span>右</span><input type="number" step="any" id="manualCropEven_right"></div>
+              <div class="cell c-bottom"><span>下</span><input type="number" step="any" id="manualCropEven_bottom"></div>
+            </div>
+          </div>
+
+          <div class="crop-actions">
+            <button class="chip" id="btnSuggestCur">按当前页自动填入</button>
+            <button class="chip" id="btnSuggestBoth">奇偶页各取一页填入</button>
+            <button class="chip" id="btnMirror">奇数页左右镜像 → 偶数页</button>
+          </div>
+          <div class="desc" id="suggestMsg" style="margin:7px 0 0;min-height:15px"></div>
+          <div class="hint info" id="hintManual">手动数值相对第 7 步裁剪后的页面；「自动填入」给出的是相对第 6 步纠偏后页面的值，因此会自动关闭第 7 步，二者不要同时用。百分比按当前页宽高换算。</div>
+        </div>
+        <div class="step-arrow"></div>
+
+        <h3>9 · 页面适配<span class="state" id="st-fit">—</span></h3>
+        <div class="group" id="g-fit">
+          <div class="group-head">
+            <label for="fitEnabled">缩放到目标尺寸</label>
+            <span class="sw"><input type="checkbox" id="fitEnabled"><i></i></span>
+          </div>
+          <div class="desc">等比缩放居中、白底填充，适配墨水屏分辨率。</div>
+          <div class="row" id="rowTargetW"><label>宽</label><input type="number" class="num" id="targetW" style="width:72px"><label style="width:auto">高</label><input type="number" class="num" id="targetH" style="width:72px"></div>
+          <div class="presets" style="margin-top:6px">
+            <button class="chip sm" id="chip10" data-w="1600" data-h="1200" data-dpi="200">10寸 1600×1200</button>
+            <button class="chip sm" id="chip103" data-w="1404" data-h="1872" data-dpi="227">10.3寸 1404×1872</button>
+          </div>
+          <div class="hint info" id="hintFit">宽/高只在启用缩放时生效。</div>
+        </div>
+      </div>
+
+      <div class="flow-arrow"><span>像素不再变化 · 只剩编码与容器</span><b>↓</b></div>
+
+      <div class="stage-box c">
+        <div class="stage-head"><span class="stage-tag">阶段 C</span><b>编码输出</b><small>10 · 不改任何像素</small></div>
+        <h3>10 · 输出编码<span class="state" id="st-enc">—</span></h3>
+        <div class="group" id="g-enc">
+          <div class="row"><label>质量</label><input type="range" id="jpegQuality" min="30" max="100" step="1"><input type="number" class="num" id="jpegQuality_n"></div>
+          <div class="row"><label>输出 DPI</label><input type="number" class="num" id="outputDPI" style="width:72px"><span class="unit">dpi</span></div>
+          <div class="hint info" id="hintEnc">质量 100 = 无损；低于 100 = JPEG 有损。</div>
+          <div class="hint">输出 DPI 只换算 PDF 的 MediaBox（pt = 像素 × 72 / DPI），与第 9 步是否缩放无关，也不改变像素；它放在这里是因为属于写出阶段。</div>
+        </div>
+      </div>
+
+    </aside>
+
+    <!-- 中：顶部横向处理流程 + 预览 -->
+    <section class="center">
+      <div class="flow-card">
+        <div class="flow-head">
+          <span class="flow-logo"><svg aria-hidden="true"><use href="#ic-flow"></use></svg></span>
+          <div><b>处理流程 · 拖动排序</b><small id="flowCount">10 个节点 · 当前为默认顺序</small></div>
+          <div class="grow"></div>
+          <button class="btn sm" id="btnFlowReset" title="恢复 1→10 的默认执行顺序">恢复默认</button>
+        </div>
+        <div class="flow-tip">按住节点横向拖动即可改变执行顺序，也可用节点下方 <b>‹ / ›</b> 微调；可横向滚动查看全部节点。
+          节点左上角是<b>当前执行序号</b>，名称里的数字是功能固定编号。顺序一经调整，预览与导出同时生效。</div>
+        <div class="flow-scroll"><div class="flow-list" id="flowList"></div></div>
+        <div class="flow-changed" id="flowChanged">顺序已调整，与默认流程不同；切边类注意事项请按新顺序理解。</div>
+      </div>
+
+      <div class="toolbar">
+        <div class="pager">
+          <button class="btn sm" id="btnPrev">‹ 上一页</button>
+          <input type="number" id="pageNum" value="1" min="1">
+          <span id="pageTotal" style="font-size:12px;color:var(--muted)">/ —</span>
+          <button class="btn sm" id="btnNext">下一页 ›</button>
+        </div>
+        <div class="sep"></div>
+        <div class="viewmode" id="viewmode">
+          <button data-v="split" class="on">前后对比</button>
+          <button data-v="after">处理结果</button>
+          <button data-v="before">原始扫描</button>
+        </div>
+        <div class="sep"></div>
+        <button class="zoom" id="btnFit">适应宽度</button>
+        <button class="zoom" id="btnZoomOut">−</button>
+        <span id="zoomLabel" style="font-size:12px;color:var(--muted);min-width:42px;text-align:center">100%</span>
+        <button class="zoom" id="btnZoomIn">+</button>
+        <div class="grow"></div>
+        <span id="sizeLabel" style="font-size:11px;color:var(--muted)"></span>
+        <span id="loading" style="display:none"><span class="spin"></span></span>
+      </div>
+      <div class="stage" id="stage">
+        <div class="empty" id="empty">
+          <div class="big">◫</div>
+          <div style="font-size:15px;font-weight:600;margin-bottom:8px;color:var(--text)">先加载一个 PDF 文件</div>
+          <div>在右上角填写本机 PDF 绝对路径，或点击「选择文件」上传。<br>
+          加载后调整左侧参数，预览会实时刷新。</div>
+        </div>
+        <div class="pagebox" id="pagebox" style="display:none">
+          <img id="imgBefore" alt="原始">
+          <div class="after" id="afterWrap"><img id="imgAfter" alt="处理结果"></div>
+          <div class="divider" id="divider" style="display:none"></div>
+          <span class="badge l" id="badgeL">原始扫描</span>
+          <span class="badge r" id="badgeR">处理后</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 右：导出 -->
+    <aside class="right">
+      <h3>当前状态</h3>
+      <div class="stat"><span>文件</span><b id="stFile">未加载</b></div>
+      <div class="stat"><span>总页数</span><b id="stPages">—</b></div>
+      <div class="stat"><span>当前页</span><b id="stPage">—</b></div>
+      <div class="stat"><span>输出尺寸</span><b id="stSize">—</b></div>
+      <div class="stat"><span>预览耗时</span><b id="stTime">—</b></div>
+
+      <h3>导出 PDF</h3>
+      <div class="desc" style="margin:0 0 6px">确认参数后导出整份文档。</div>
+      <input type="text" class="out-input" id="outPath" placeholder="输出文件路径（留空用默认）">
+      <button class="btn primary" id="btnExport" style="width:100%" disabled>导出优化后的 PDF</button>
+      <div class="progress"><i id="progBar"></i></div>
+      <div class="msg" id="exportMsg">尚未开始导出。</div>
+      <button class="btn" id="btnDownload" style="width:100%;display:none">下载结果文件</button>
+
+      <h3>一致性自检</h3>
+      <div class="note" style="margin-bottom:8px">
+        预览与导出共用同一条处理管线。点下方按钮会真实写出一页 PDF、重新解析其内嵌图像，
+        并与当前预览逐像素比对。
+      </div>
+      <button class="btn" id="btnVerify" style="width:100%" disabled>校验「所见即所得」</button>
+      <div id="verifyResult"></div>
+
+      <h3>当前参数 (JSON)</h3>
+      <div class="desc" style="margin:0 0 6px">可复制保存，供命令行批处理复用。</div>
+      <textarea class="cfgjson" id="cfgjson" readonly></textarea>
+      <button class="btn sm" id="btnCopy" style="width:100%;margin-top:6px">复制参数</button>
+    </aside>
+  </main>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let CFG = null, PAGE = 0, TOTAL = 0, OPENED = false, DEFAULT_OUT = '';
+let ZOOM = 1, VIEW = 'split', SPLIT = 0.5, jobId = null, pollTimer = null;
+let debounceTimer = null, reqSeq = 0, naturalW = 0, naturalH = 0, outW = 0, outH = 0;
+let LAST_DESKEW = null, LAST_DETECT = null, LAST_DETECT_BOTH = null;
+
+// ---- 可拖动流程：节点元数据和执行顺序 ----
+// NODES / DEFAULT_ORDER 由 /api/state 下发；FALLBACK 保证旧后端或单测环境也能工作。
+let ORDER = [], NODES = [], DEFAULT_ORDER = [], dragId = null;
+const FALLBACK_NODES = [
+  {id:'gamma',name:'1 · 伽马校正',stage:'pixel'},
+  {id:'levels',name:'2 · 色阶 / 加黑',stage:'pixel'},
+  {id:'binarize',name:'3 · 黑白二值化',stage:'pixel'},
+  {id:'despeckle',name:'4 · 去噪',stage:'pixel'},
+  {id:'bold',name:'5 · 笔画加粗',stage:'pixel'},
+  {id:'deskew',name:'6 · 页面纠偏',stage:'geometry'},
+  {id:'autoCrop',name:'7 · 自动切边',stage:'geometry'},
+  {id:'manualCrop',name:'8 · 手动切边',stage:'geometry'},
+  {id:'fit',name:'9 · 页面适配',stage:'geometry'},
+  {id:'encode',name:'10 · 输出编码',stage:'output',fixed:true}
+];
+const FALLBACK_ORDER = FALLBACK_NODES.map(n=>n.id);
+
+// 每个节点的图标与配色：SVG 定义在页面顶部的 inline sprite 中，随 exe 一起分发
+const NODE_STYLE = {
+  gamma:      {icon:'ic-gamma',      c1:'#6e9bff', c2:'#2f6feb'},
+  levels:     {icon:'ic-levels',     c1:'#9a8bf5', c2:'#6a52d8'},
+  binarize:   {icon:'ic-binarize',   c1:'#566273', c2:'#252c38'},
+  despeckle:  {icon:'ic-despeckle',  c1:'#3fc9b2', c2:'#128a75'},
+  bold:       {icon:'ic-bold',       c1:'#f2916c', c2:'#d25430'},
+  deskew:     {icon:'ic-deskew',     c1:'#52b2eb', c2:'#1b7cba'},
+  autoCrop:   {icon:'ic-crop',       c1:'#5fc987', c2:'#26864a'},
+  manualCrop: {icon:'ic-ruler',      c1:'#edb54d', c2:'#bf7d13'},
+  fit:        {icon:'ic-fit',        c1:'#a48cf0', c2:'#6b4fd0'},
+  encode:     {icon:'ic-encode',     c1:'#93a0b2', c2:'#4e5b6e'}
+};
+function nodeStyle(id){ return NODE_STYLE[id] || NODE_STYLE.gamma; }
+
+/* ORDER-BEGIN —— 纯函数，便于 Node 侧脱离 DOM 回归测试 */
+function normalizeOrder(input){
+  const known = NODES.length ? NODES.map(n=>n.id) : FALLBACK_ORDER;
+  const seen = {}, out = [];
+  (Array.isArray(input) ? input : []).forEach(id=>{
+    if(id==='encode' || known.indexOf(id)<0 || seen[id]) return;
+    seen[id]=1; out.push(id);
+  });
+  known.forEach(id=>{
+    if(id==='encode' || seen[id]) return;
+    seen[id]=1; out.push(id);
+  });
+  out.push('encode');
+  return out;
+}
+function reorderIds(ids, from, to){
+  const out = ids.slice();
+  if(from===to || from<0 || to<0 || from>=out.length || to>=out.length) return out;
+  const moved = out.splice(from,1)[0];
+  out.splice(to,0,moved);
+  return out;
+}
+function moveId(ids, id, delta){
+  const i = ids.indexOf(id);
+  if(i<0 || id==='encode') return ids.slice();
+  const lastDraggable = ids.length-2; // encode 固定末尾
+  const j = Math.max(0, Math.min(lastDraggable, i+delta));
+  return reorderIds(ids, i, j);
+}
+function isDefaultOrder(ids){
+  return ids.length===DEFAULT_ORDER.length && ids.every((v,i)=>v===DEFAULT_ORDER[i]);
+}
+/* ORDER-END */
+
+// ---- 参数绑定：滑块与数字框双向联动 ----
+const RANGES = ['gamma','blackPoint','whitePoint','darken','binarizeThresh','adaptiveWindow',
+  'adaptiveBias','maxInkRatio','boldRadius','despeckle','cropThreshold','cropPadding','cropMinPixels','jpegQuality',
+  'deskewMaxAngle','deskewStep','deskewThreshold'];
+const CHECKS = ['levelsEnabled','binarize','inkGuard','boldEnabled','cropEnabled','fitEnabled',
+  'coverPassthrough','coverKeepOriginalSize','deskewEnabled','deskewKeepSize','deskewCover'];
+const OTHERS = ['binarizeMethod','targetW','targetH','outputDPI','dpi',
+  'deskewMode','deskewPageMode','deskewAngle','deskewAngleOdd','deskewAngleEven'];
+const SELECT_KEYS = ['binarizeMethod','deskewMode','deskewPageMode'];
+const MARGIN_KEYS = ['left','top','right','bottom'];
+const MARGIN_GROUPS = ['manualCropAll','manualCropOdd','manualCropEven'];
+
+function cfgFromUI(){
+  const c = {...CFG};
+  RANGES.forEach(k => c[k] = parseFloat($(k).value));
+  CHECKS.forEach(k => c[k] = $(k).checked);
+  OTHERS.forEach(k => {
+    c[k] = SELECT_KEYS.includes(k) ? $(k).value : (parseFloat($(k).value) || 0);
+  });
+  // 页数是 Go 侧 int，必须传整数，否则 JSON 解码到 int 字段会报错
+  c.coverPageCount = Math.max(1, Math.min(50, Math.round(parseFloat($('coverPageCount').value)||1)));
+  c.manualCropEnabled  = $('manualCropEnabled').checked;
+  c.manualCropUnit     = $('manualCropUnit').value;
+  c.manualCropPageMode = $('manualCropPageMode').value;
+  MARGIN_GROUPS.forEach(g=>{
+    c[g] = {};
+    MARGIN_KEYS.forEach(k => c[g][k] = parseFloat($(g+'_'+k).value) || 0);
+  });
+  c.pipeline = ORDER.slice();   // 流程卡片是当前执行顺序的唯一来源
+  return c;
+}
+function uiFromCfg(c){
+  CFG = c;
+  if(!DEFAULT_ORDER.length) DEFAULT_ORDER = FALLBACK_ORDER.slice();
+  ORDER = normalizeOrder(c.pipeline);
+  renderFlow();
+  // 旧配置/旧预设可能没有纠偏字段，先补安全默认值（关闭），行为与旧版一致
+  c.deskewEnabled   = !!c.deskewEnabled;
+  c.deskewMode      = c.deskewMode || 'auto';
+  c.deskewMaxAngle  = parseFloat(c.deskewMaxAngle) || 6;
+  c.deskewStep      = parseFloat(c.deskewStep) || 0.5;
+  c.deskewThreshold = parseInt(c.deskewThreshold) || 180;
+  c.deskewPageMode  = c.deskewPageMode || 'all';
+  c.deskewAngle     = parseFloat(c.deskewAngle) || 0;
+  c.deskewAngleOdd  = parseFloat(c.deskewAngleOdd) || 0;
+  c.deskewAngleEven = parseFloat(c.deskewAngleEven) || 0;
+  c.deskewKeepSize  = !!c.deskewKeepSize;
+  c.deskewCover     = !!c.deskewCover;
+  RANGES.forEach(k => { if(c[k]!==undefined){ $(k).value=c[k]; $(k+'_n').value=c[k]; }});
+  CHECKS.forEach(k => { if(c[k]!==undefined) $(k).checked=c[k]; });
+  OTHERS.forEach(k => { if(c[k]!==undefined) $(k).value=c[k]; });
+  // 旧配置/旧预设可能没有封面直通字段，补齐默认值，保证行为与旧版一致
+  c.coverPassthrough      = !!c.coverPassthrough;
+  c.coverPageCount        = Math.max(1, Math.min(50, parseInt(c.coverPageCount)||1));
+  c.coverKeepOriginalSize = !!c.coverKeepOriginalSize;
+  $('coverPassthrough').checked      = c.coverPassthrough;
+  $('coverPageCount').value          = c.coverPageCount;
+  $('coverKeepOriginalSize').checked = c.coverKeepOriginalSize;
+  // 旧配置/旧预设可能没有手动切边字段，补齐默认值，保证行为与旧版一致
+  c.manualCropEnabled  = !!c.manualCropEnabled;
+  c.manualCropUnit     = c.manualCropUnit || 'px';
+  c.manualCropPageMode = c.manualCropPageMode || 'all';
+  $('manualCropEnabled').checked = c.manualCropEnabled;
+  $('manualCropUnit').value = c.manualCropUnit;
+  $('manualCropPageMode').value = c.manualCropPageMode;
+  MARGIN_GROUPS.forEach(g=>{
+    const m = c[g] || {};
+    c[g] = {};
+    MARGIN_KEYS.forEach(k=>{
+      const v = parseFloat(m[k]) || 0;
+      c[g][k] = v;
+      $(g+'_'+k).value = v;
+    });
+  });
+  $('cfgjson').value = JSON.stringify(c,null,2);
+  syncGroups();
+}
+
+// ---- 流程卡片：拖动排序 + 执行序号 + 状态徽标 ----
+function nodeMeta(id){
+  return NODES.find(n=>n.id===id) || FALLBACK_NODES.find(n=>n.id===id)
+      || {id, name:id, stage:'pixel', desc:'', fixed:false};
+}
+function renderFlow(){
+  const box = $('flowList');
+  if(!box) return;
+  box.innerHTML='';
+  ORDER.forEach((id,i)=>{
+    const m = nodeMeta(id), fixed = id==='encode' || !!m.fixed;
+    if(i>0){
+      const link=document.createElement('div');
+      link.className='flow-link'; link.textContent='›';
+      box.appendChild(link);
+    }
+    const el=document.createElement('div');
+    const s=nodeStyle(id);
+    el.className='flow-node'+(fixed?' fixed':'');
+    el.dataset.id=id; el.dataset.stage=m.stage||'pixel';
+    el.title=(m.desc||m.name)+'\n当前执行序号 '+(i+1);
+    el.draggable=!fixed;
+    el.style.setProperty('--n1',s.c1);
+    el.style.setProperty('--n2',s.c2);
+    el.innerHTML='<span class="grip">'+(fixed?'◆':'⠿')+'</span>'+
+      '<span class="no">'+(i+1)+'</span>'+
+      '<span class="ico"><svg aria-hidden="true"><use href="#'+s.icon+'"></use></svg></span>'+
+      '<span class="nm"></span>'+
+      '<span class="flow-state state none"></span>'+
+      '<span class="mv"><button type="button" data-dir="-1" title="左移">‹</button>'+
+      '<button type="button" data-dir="1" title="右移">›</button></span>';
+    el.querySelector('.nm').textContent=m.name;
+    const btns=el.querySelectorAll('.mv button');
+    btns[0].disabled = fixed || i===0;
+    btns[1].disabled = fixed || i>=ORDER.length-2;
+    btns.forEach(b=>b.onclick=()=>{
+      ORDER = moveId(ORDER, id, Number(b.dataset.dir));
+      applyOrderChange();
+    });
+    if(!fixed){
+      el.addEventListener('dragstart',e=>{
+        dragId=id; el.classList.add('dragging');
+        e.dataTransfer.effectAllowed='move';
+        e.dataTransfer.setData('text/plain',id);
+      });
+      el.addEventListener('dragend',()=>{
+        dragId=null; el.classList.remove('dragging');
+        box.querySelectorAll('.dragover').forEach(x=>x.classList.remove('dragover'));
+      });
+    }
+    el.addEventListener('dragover',e=>{
+      if(!dragId || dragId===id || fixed) return;
+      e.preventDefault(); e.dataTransfer.dropEffect='move';
+      el.classList.add('dragover');
+    });
+    el.addEventListener('dragleave',()=>el.classList.remove('dragover'));
+    el.addEventListener('drop',e=>{
+      e.preventDefault(); el.classList.remove('dragover');
+      if(!dragId || dragId===id || fixed) return;
+      const from=ORDER.indexOf(dragId), to=ORDER.indexOf(id);
+      dragId=null;
+      if(from<0 || to<0) return;
+      ORDER=reorderIds(ORDER,from,to);
+      applyOrderChange();
+    });
+    box.appendChild(el);
+  });
+  $('flowCount').textContent = ORDER.length+' 个节点 · '+(isDefaultOrder(ORDER)?'当前为默认顺序':'已自定义顺序');
+  $('flowChanged').classList.toggle('show', !isDefaultOrder(ORDER));
+  updateFlowStates();
+}
+const FLOW_STATE_SRC = {gamma:'st-gamma', levels:'st-levels', binarize:'st-bin',
+  despeckle:'st-despeckle', bold:'st-bold', deskew:'st-deskew', autoCrop:'st-crop',
+  manualCrop:'st-manual', fit:'st-fit', encode:'st-enc'};
+function updateFlowStates(){
+  ORDER.forEach((id,i)=>{
+    const card=document.querySelector('#flowList .flow-node[data-id="'+id+'"]');
+    if(!card) return;
+    const badge=card.querySelector('.flow-state'), src=$(FLOW_STATE_SRC[id]);
+    if(badge && src){
+      badge.textContent=src.textContent;
+      badge.className='flow-state state '+(src.className.replace('state','').trim()||'none');
+      badge.title=src.textContent;
+    }
+    const no=card.querySelector('.no');
+    if(no) no.textContent=i+1;
+    const btns=card.querySelectorAll('.mv button');
+    if(btns.length===2){ btns[0].disabled=(i===0); btns[1].disabled=(i>=ORDER.length-2); }
+  });
+}
+function applyOrderChange(){
+  CFG=cfgFromUI();
+  $('cfgjson').value=JSON.stringify(CFG,null,2);
+  renderFlow(); updateHints();
+  clearTimeout(debounceTimer);
+  debounceTimer=setTimeout(refresh,180);
+}
+$('btnFlowReset').onclick=()=>{ ORDER=DEFAULT_ORDER.slice(); applyOrderChange(); };
+
+function updateCropHint(){
+  const unit = $('manualCropUnit').value==='percent' ? '%' : 'px';
+  if(!OPENED){ $('cropHint').textContent = '单位 '+unit+' · 加载 PDF 后可查看当前页所属分组'; return; }
+  const n = PAGE+1, parity = (n%2===1) ? '奇数页' : '偶数页';
+  const group = $('manualCropPageMode').value==='oddEven' ? '「'+parity+'」参数' : '「所有页统一」参数';
+  $('cropHint').textContent = '当前预览：第 '+n+' 页（'+parity+'）· 使用 '+group+' · 单位 '+unit;
+}
+// 纠偏状态：显示的是预览响应头带回的「管线里真正施加的角度」，不是另算一套
+function fmtAngle(v){ return (v>=0?'+':'')+v.toFixed(2)+'°'; }
+function confLabel(v){ return v>=0.6?'高':(v>=0.3?'中':'低'); }
+function updateDeskewHint(){
+  if(!OPENED){ $('deskewHint').textContent = '加载 PDF 后可检测当前页倾斜角'; return; }
+  if(!$('deskewEnabled').checked){ $('deskewHint').textContent = '第 6 步纠偏未启用，页面保持原方向'; return; }
+  const d = LAST_DESKEW;
+  if(!d){ $('deskewHint').textContent = '第 '+(PAGE+1)+' 页：等待预览结果…'; return; }
+  const det = $('deskewMode').value==='manual' ? '手动固定角' : '检测 '+fmtAngle(d.detected);
+  if(!d.applied){ $('deskewHint').textContent = '第 '+(PAGE+1)+' 页：'+det+'，角度过小未旋转'; return; }
+  $('deskewHint').textContent = '第 '+(PAGE+1)+' 页：'+det+'，实际旋转 '+fmtAngle(d.angle)+
+    '（置信度 '+confLabel(d.confidence)+'，'+d.samples+' 采样点）';
+}
+function syncGroups(){
+  const map = {levelsEnabled:'g-levels',binarize:'g-bin',boldEnabled:'g-bold',
+    cropEnabled:'g-crop',manualCropEnabled:'g-manual',fitEnabled:'g-fit',
+    coverPassthrough:'g-cover',deskewEnabled:'g-deskew'};
+  Object.entries(map).forEach(([k,g]) => $(g).classList.toggle('off', !$(k).checked));
+  const split = $('manualCropPageMode').value === 'oddEven';
+  $('grpAll').style.display  = split ? 'none' : 'block';
+  $('grpOdd').style.display  = split ? 'block' : 'none';
+  $('grpEven').style.display = split ? 'block' : 'none';
+  const splitD = $('deskewPageMode').value === 'oddEven';
+  $('rowDeskewAngle').style.display     = splitD ? 'none' : 'flex';
+  $('rowDeskewAngleOdd').style.display  = splitD ? 'flex' : 'none';
+  $('rowDeskewAngleEven').style.display = splitD ? 'flex' : 'none';
+  updateCropHint();
+  updateDeskewHint();
+  updateHints();
+}
+
+// ---- 功能联动：状态徽标 + 参数可用性 + 条件提示 ----
+// 规则严格对应后端 pipeline.go / config.go 的真实分支；availability_test.go
+// 用像素对比反向验证「被判定为不生效的参数确实不改变输出」。
+// 这里只改控件是否可操作，不修改任何参数值，因此预览/导出仍逐像素一致。
+function readState(){
+  const n = v => parseFloat(v)||0;
+  return {
+    opened: OPENED,
+    coverOn: $('coverPassthrough').checked,
+    coverPage: isCoverPage(),
+    coverN: Math.max(1, Math.min(50, Math.round(n($('coverPageCount').value))||1)),
+    keepSize: $('coverKeepOriginalSize').checked,
+    gamma: n($('gamma').value),
+    levelsOn: $('levelsEnabled').checked,
+    darken: n($('darken').value),
+    binOn: $('binarize').checked,
+    method: $('binarizeMethod').value,
+    inkOn: $('inkGuard').checked,
+    despeckle: n($('despeckle').value),
+    boldOn: $('boldEnabled').checked,
+    boldRadius: n($('boldRadius').value),
+    dkOn: $('deskewEnabled').checked,
+    dkMode: $('deskewMode').value,
+    dkSplit: $('deskewPageMode').value==='oddEven',
+    dkCover: $('deskewCover').checked,
+    cropOn: $('cropEnabled').checked,
+    manualOn: $('manualCropEnabled').checked,
+    manualSplit: $('manualCropPageMode').value==='oddEven',
+    fitOn: $('fitEnabled').checked,
+    tw: n($('targetW').value), th: n($('targetH').value),
+    q: n($('jpegQuality').value),
+    dpi: n($('dpi').value)
+  };
+}
+
+/* AVAIL-BEGIN —— 纯函数，便于 Node 侧脱离 DOM 做规则回归测试 */
+function computeAvailability(s){
+  const r = {};
+  // 同一控件命中多条规则时取「全部满足」；失效时保留最先命中的根因。
+  const set = (ids, on, reason) => {
+    (Array.isArray(ids)?ids:[ids]).forEach(id=>{
+      const p = r[id];
+      if(!p) r[id] = {on: !!on, reason: on ? '' : reason};
+      else if(!on && p.on) r[id] = {on:false, reason:reason};
+    });
+  };
+  const pair = id => [id, id+'_n'];
+
+  // 0 封面直通：关时没有直通页；页面适配也关时「保持原始尺寸」不产生差别
+  set('coverPageCount', s.coverOn, '「首页封面不处理」未启用，没有封面直通页');
+  set('coverKeepOriginalSize', s.coverOn && s.fitOn,
+      s.coverOn ? '第 9 步页面适配未启用，封面本来就不会缩放，此开关不产生差别'
+                : '仅在启用「首页封面不处理」时有意义');
+
+  // 1 伽马：无开关，γ=1 只是不改变像素，滑块必须保持可调
+  // 2 色阶：黑/白场随开关；「加黑强度」是独立参数，始终可调
+  set([...pair('blackPoint'), ...pair('whitePoint')], s.levelsOn,
+      '「启用色阶拉伸」关闭，黑场/白场不参与运算');
+
+  // 3 二值化：三种方法互斥；封面保护只作用于 Otsu，墨迹比还需先开保护
+  set('binarizeMethod', s.binOn, '二值化未启用，阈值方法不参与运算');
+  set(pair('binarizeThresh'), s.binOn && s.method==='fixed', '仅「固定阈值」方法使用此参数');
+  set([...pair('adaptiveWindow'), ...pair('adaptiveBias')], s.binOn && s.method==='adaptive',
+      '仅「自适应」方法使用这两个参数');
+  set('inkGuard', s.binOn && s.method==='otsu', '深色封面保护仅对 Otsu 自动阈值生效');
+  set(pair('maxInkRatio'), s.binOn && s.method==='otsu' && s.inkOn,
+      '需同时满足：二值化开启 + Otsu 方法 + 深色封面保护开启');
+
+  // 4 去噪：无开关，核半径 0 即关闭，滑块必须保持可调
+  // 5 加粗
+  set(pair('boldRadius'), s.boldOn, '「笔画加粗」开关关闭，膨胀半径不参与运算');
+
+  // 6 纠偏：自动模式不用手动角，手动模式不检测；二值化时墨迹阈值固定 128
+  const auto = s.dkMode!=='manual', manual = s.dkMode!=='auto';
+  set('deskewMode', s.dkOn, '页面纠偏未启用，模式不参与运算');
+  set([...pair('deskewMaxAngle'), ...pair('deskewStep')], s.dkOn && auto,
+      '仅手动角度模式不做检测，搜索范围与粗搜步长不参与运算');
+  set(pair('deskewThreshold'), s.dkOn && auto && !s.binOn,
+      s.binOn ? '已启用二值化，检测时墨迹阈值内部固定为 128'
+              : '仅手动角度模式不做检测，墨迹阈值不参与运算');
+  set('deskewPageMode', s.dkOn && manual, '自动模式不使用手动角度，奇偶分组无意义');
+  set('deskewAngle', s.dkOn && manual && !s.dkSplit,
+      '自动模式不使用手动角度；或当前为奇偶页分别设置');
+  set(['deskewAngleOdd','deskewAngleEven'], s.dkOn && manual && s.dkSplit,
+      '自动模式不使用手动角度；或当前为所有页统一');
+  set('deskewKeepSize', s.dkOn, '页面纠偏未启用，画布设置不参与运算');
+  set('deskewCover', s.dkOn && s.coverOn,
+      s.dkOn ? '未启用「首页封面不处理」，没有封面直通页' : '需先启用页面纠偏');
+
+  // 7 自动切边
+  set([...pair('cropThreshold'), ...pair('cropPadding'), ...pair('cropMinPixels')], s.cropOn,
+      '自动切边未启用，投影参数不参与运算');
+
+  // 8 手动切边：隐藏分组对本页不生效，但值仍作用于其它页
+  set(['manualCropUnit','manualCropPageMode'], s.manualOn, '手动切边未启用');
+  const groups=['manualCropAll','manualCropOdd','manualCropEven'];
+  const keys=['left','top','right','bottom'];
+  groups.forEach(g=>{
+    const shown = (g==='manualCropAll') ? !s.manualSplit : s.manualSplit;
+    keys.forEach(k=>set(g+'_'+k, s.manualOn && shown,
+      s.manualOn ? '当前隐藏的边距分组对当前页不生效（其值仍作用于其它页）' : '手动切边未启用'));
+  });
+  set('btnMirror', s.manualOn, '手动切边未启用，镜像出的边距不参与运算');
+
+  // 9 页面适配
+  set(['targetW','targetH','chip10','chip103'], s.fitOn, '未启用缩放，目标宽/高不参与运算');
+
+  // 10 输出编码：无开关，质量与输出 DPI 始终参与运算
+  return r;
+}
+/* AVAIL-END */
+
+// 把规则应用到真实 DOM：disabled + 悬停原因 + 「不生效」小标签。
+function applyAvailability(rules){
+  Object.keys(rules).forEach(id=>{
+    const el=$(id);
+    if(!el) return;
+    const rule=rules[id];
+    el.disabled = !rule.on;
+    el.title = rule.on ? '' : '不可用：'+rule.reason;
+    const box = el.closest ? (el.closest('.row') || el.closest('.group-head')
+                 || el.closest('.mgroup') || el.closest('.presets')) : null;
+    if(!box) return;
+    box.classList.toggle('na', !rule.on);
+    if(box.classList.contains('mgroup') || box.classList.contains('presets')) return;
+    const lab = box.querySelector('label');
+    if(!lab) return;
+    let tag = lab.querySelector('.na-tag');
+    if(!rule.on){
+      if(!tag){
+        tag=document.createElement('span');
+        tag.className='na-tag'; tag.textContent='不生效';
+        lab.appendChild(tag);
+      }
+      tag.title = rule.reason;
+    }else if(tag){ tag.remove(); }
+  });
+}
+
+function setState(id, text, kind){
+  const e=$(id);
+  if(e){ e.textContent=text; e.className='state '+kind; }
+}
+// 状态徽标：一眼看出「生效 / 关闭 / 本页跳过 / 部分生效」
+function updateStates(s){
+  setState('st-cover', s.coverOn ? (s.coverPage?'当前页直通':'已启用 · 前 '+s.coverN+' 页') : '已关闭',
+    s.coverOn ? (s.coverPage?'skip':'on') : 'off');
+  if(s.coverPage) setState('st-gamma','本页跳过','skip');
+  else setState('st-gamma', s.gamma===1 ? 'γ=1 无效果' : '生效中', s.gamma===1 ? 'none' : 'on');
+  if(s.coverPage) setState('st-levels','本页跳过','skip');
+  else if(s.levelsOn) setState('st-levels','生效中','on');
+  else setState('st-levels', s.darken>0 ? '仅加黑生效' : '无效果', s.darken>0 ? 'part' : 'none');
+  const methodName = {otsu:'Otsu',fixed:'固定阈值',adaptive:'自适应'}[s.method] || s.method;
+  if(s.coverPage) setState('st-bin','本页跳过','skip');
+  else setState('st-bin', s.binOn ? '生效 · '+methodName : '已关闭 · 灰度', s.binOn ? 'on' : 'off');
+  if(s.coverPage) setState('st-despeckle','本页跳过','skip');
+  else setState('st-despeckle', s.despeckle>0 ? '生效 · 半径 '+s.despeckle : '0 · 已关闭',
+    s.despeckle>0 ? 'on' : 'off');
+  if(s.coverPage) setState('st-bold','本页跳过','skip');
+  else setState('st-bold', s.boldOn ? '生效 · 半径 '+s.boldRadius : '已关闭', s.boldOn ? 'on' : 'off');
+  const modeName = {auto:'自动检测',manual:'固定角度',autoManual:'自动+微调'}[s.dkMode] || s.dkMode;
+  if(!s.dkOn) setState('st-deskew','已关闭','off');
+  else if(s.coverPage) setState('st-deskew', s.dkCover?'仅封面彩色旋转':'本页跳过', s.dkCover?'part':'skip');
+  else setState('st-deskew','生效 · '+modeName,'on');
+  if(s.coverPage) setState('st-crop','本页跳过','skip');
+  else setState('st-crop', s.cropOn ? '生效中' : '已关闭', s.cropOn ? 'on' : 'off');
+  if(s.coverPage) setState('st-manual','本页跳过','skip');
+  else setState('st-manual', s.manualOn ? '生效中' : '已关闭', s.manualOn ? 'on' : 'off');
+  if(!s.fitOn) setState('st-fit','已关闭','off');
+  else if(s.coverPage && s.keepSize) setState('st-fit','本页跳过 · 封面保尺寸','skip');
+  else setState('st-fit','生效 · '+s.tw+'×'+s.th,'on');
+  setState('st-enc', s.q>=100 ? '无损 Flate' : 'JPEG '+Math.round(s.q), s.q>=100 ? 'on' : 'part');
+}
+
+function updateHints(){
+  const s = readState();
+  applyAvailability(computeAvailability(s));
+  updateStates(s);
+  updateFlowStates();
+  const binOn=s.binOn, m=s.method, coverOn=s.coverOn, coverN=s.coverN;
+
+  $('hintGamma').textContent = s.coverPage
+    ? '【本页跳过】封面直通页不做伽马校正；数值仍作用于其它页。'
+    : s.gamma===1
+      ? '【无效果】γ=1 时 LUT 是恒等映射，不改变任何像素。本步骤没有开关，把 γ 调离 1 即启用。'
+      : binOn
+        ? '【生效中 · 二值化已开】γ 主要改变阈值附近像素的黑白归属，而不是「让字更黑」；γ>1 提亮灰底，γ<1 压暗。'
+        : '【生效中 · 灰度】γ>1 提亮（把灰底提白），γ<1 压暗；输出仍为 256 级灰度。';
+
+  const rng = (parseFloat($('deskewMaxAngle').value)||6).toFixed(1);
+  $('hintDeskew').textContent = !s.dkOn
+    ? '【已关闭】纠偏不执行，模式与全部参数已禁用；后面的切边节点直接作用于前序增强节点的输出。想先测角度可用下方「检测当前页」（只测不转）。'
+    : s.dkMode==='auto'
+      ? '【自动检测】逐页在 ±'+rng+'° 内搜索最佳角度；手动角度与奇偶分组已禁用，搜索范围/步长可用'+(binOn?'；墨迹阈值固定 128 已禁用':'；墨迹阈值可用')+'。'
+      : s.dkMode==='manual'
+        ? '【固定角度】不做检测，'+(s.dkSplit?'奇偶页按各自':'所有页按统一')+'角度旋转；搜索范围、步长、墨迹阈值已禁用。'
+        : '【自动 + 手动】最终角度 = 检测角 + 手动微调；检测参数与手动角度同时生效。';
+  if(s.dkOn && s.coverPage) $('hintDeskew').textContent += s.dkCover
+    ? ' 当前为封面直通页：仅做一次彩色旋转，不做增强与切边。'
+    : ' 当前为封面直通页：本步骤整体跳过（可勾选「封面直通页也纠偏」）。';
+
+  $('hintBin').textContent = !binOn
+    ? '【已关闭】输出 256 级灰度，方法/阈值/窗口/偏置/封面保护全部禁用；第 1/2 步的灰度调整会完整保留。'
+    : m==='otsu'
+      ? '【Otsu】仅「深色封面保护」及其「最大墨迹比」可用（保护关闭时墨迹比也禁用）；固定阈值、局部窗口、自适应偏置已禁用。'
+      : m==='fixed'
+        ? '【固定阈值】仅「固定阈值」可用；局部窗口、自适应偏置、封面保护与墨迹比已禁用。'
+        : '【自适应】仅「局部窗口」「自适应偏置」可用；固定阈值、封面保护与墨迹比已禁用。';
+
+  const dsp=s.despeckle;
+  $('hintDespeckle').textContent = s.coverPage
+    ? '【本页跳过】封面直通页不执行去噪；数值仍作用于其它页。'
+    : !binOn
+      ? (dsp>0 ? '【生效 · 灰度】核半径 0 即关闭。当前在 256 级灰度图上滤波，会轻微模糊笔画边缘。'
+               : '【已关闭】核半径 0。本步骤没有独立开关，调到 ≥1 即启用；未开二值化时作用在灰度图上。')
+      : (dsp>0 ? '【生效 · 二值】在纯黑白图上滤波，中值只会是 0 或 255，输出仍是纯黑白；半径 ≥2 可能削掉细笔画。'
+               : '【已关闭】核半径 0。调到 ≥1 后会在纯黑白图上去孤立噪点，不产生灰边。');
+
+  $('hintLevels').textContent = !s.levelsOn
+    ? (s.darken>0 ? '【部分生效】色阶拉伸关闭，黑场/白场已禁用；但「加黑强度」独立生效，不依赖本开关。'
+                  : '【无效果】色阶拉伸关闭且加黑强度为 0，本步骤不改变任何像素；黑场/白场已禁用。')
+    : '【生效中】黑场/白场做线性拉伸，「加黑强度」随后压暗中间调；开启第 3 步后主要影响阈值附近的黑白归属。';
+
+  $('hintBold').textContent = !s.boldOn
+    ? '【已关闭】笔画加粗不执行，「膨胀半径」已禁用。生效条件：只需打开「笔画加粗」开关（不依赖二值化）；二值图上效果最干净，灰度图上会产生灰边。'
+    : s.coverPage
+      ? '【本页跳过】当前是封面直通页，1~8 步全部不执行；本开关仍作用于其它页，参数保持可调。'
+      : !binOn
+        ? '【生效 · 灰度模式】在 256 级灰度图上膨胀，笔画变粗但边缘发灰，建议配合第 3 步二值化。半径越大越粗，也会放大第 4 步去噪后残留的噪点。'
+        : '【生效 · 二值模式】在纯黑白图上膨胀，效果最干净。半径越大笔画越粗；会扩大内容包围盒并直接影响第 7 步自动切边，第 9 步缩放插值还会重新引入灰边。';
+
+  const cropOn=s.cropOn, manualOn=s.manualOn;
+  $('hintCrop').textContent = !cropOn
+    ? '【已关闭】内容阈值/保留边距/最小像素已禁用，页面保持原尺寸；若只用第 8 步手动切边，数值即相对第 6 步纠偏后的页面。'
+    : (manualOn
+        ? '【生效中 · 与第 8 步叠加】默认先自动切边后手动切边（可在上方流程卡片调整），手动数值相对前一个切边节点的输出；「一键自动填入」会关闭本步骤以防重复裁切。'
+        : '【生效中】按行/列投影定位正文边界。输入是第 6 步纠偏后的图像；二值化、加粗、旋转白角都会改变边界。');
+
+  $('hintManual').textContent = !manualOn
+    ? '【已关闭】单位、应用方式、四边数值与「左右镜像」已禁用；两个「自动填入」是分析工具，仍可用，执行时会自动打开本步骤并关闭第 7 步。'
+    : s.coverPage
+      ? '【本页跳过】封面直通页不做手动切边；数值仍作用于其它页。'
+      : (cropOn
+          ? '【生效中 · 叠加在自动切边之后】四边数值相对自动裁剪后的页面（以流程卡片顺序为准）；「自动填入」给的是相对原始页的值，会关闭自动切边以免重复裁切。'
+          : '【生效中】四边数值相对流程卡片中前一个节点的输出（正数裁掉、负数补白）；百分比按当前页宽高换算。');
+  if(manualOn && !s.coverPage) $('hintManual').textContent +=
+    ' 当前使用'+(s.manualSplit?'「奇偶页分别设置」':'「所有页统一」')+'分组，另一组已禁用但其值仍影响其它页。';
+
+  $('hintFit').textContent = !s.fitOn
+    ? '【已关闭】宽/高与尺寸快捷按钮已禁用，页面保持流程卡片中前一个节点输出的像素尺寸。'
+    : (s.coverPage && s.keepSize
+        ? '【本页跳过】封面直通页勾选了「封面保持原始尺寸」，仅该页不缩放，其它页仍生效。'
+        : '【生效中】宽/高为最终像素画布，内容等比缩放居中、白底填充；缩放插值会重新产生中间灰度（纯黑白只保证到第 5 步）。');
+
+  const q=s.q;
+  $('hintEnc').textContent = q>=100
+    ? '【无损 Flate】质量 100：预览 PNG 与导出 PDF 内嵌图像逐像素一致，推荐。'
+    : '【JPEG '+q+'】低于 100 为有损：预览与导出复用同一段 JPEG 字节流，仍保持一致，但文字边缘会有压缩噪点；输出 DPI 始终生效。';
+
+  $('hintDpi').textContent = s.dpi>0
+    ? '【自定义 '+s.dpi+' DPI】每次调参都重新渲染且不缓存，预览会明显变慢。'
+    : '【推荐 0】使用扫描页原生分辨率且命中缓存，调参预览更快。';
+
+  if(!coverOn){
+    $('hintCover').textContent = '【已关闭】全部页面都走 1~9 步管线；「前 N 页」与「封面保持原始尺寸」已禁用。彩色/深色封面若被二值化压黑，请开启本开关。';
+  }else if(s.coverPage){
+    const tail = s.keepSize ? '，且不缩放'
+      : (s.fitOn ? '，仅等比适配到第 9 步画布' : '，第 9 步未启用故保持原始尺寸');
+    const extra = s.dkCover ? '（第 6 步彩色纠偏除外）' : '';
+    $('hintCover').textContent = '【当前页直通】第 '+(PAGE+1)+' 页 1~8 步全部跳过'+extra+'、保留原始彩色'+tail+'；左侧 1~8 步参数只影响其它页，故保持可调。';
+  }else{
+    $('hintCover').textContent = '【已启用】第 1~'+coverN+' 页直通；当前预览第 '+(PAGE+1)+' 页仍走完整 1~9 步管线。'+(s.fitOn?'':'「封面保持原始尺寸」在页面适配关闭时无差别，已禁用。');
+  }
+  $('hintCover').className = (coverOn && s.coverPage) ? 'hint' : 'hint info';
+}
+
+// 与后端 Config.isCoverPage 保持同一判定（PAGE 为 0-based）
+function isCoverPage(){
+  const n = Math.max(1, Math.min(50, Math.round(parseFloat($('coverPageCount').value)||1)));
+  return OPENED && $('coverPassthrough').checked && (PAGE+1) <= n;
+}
+RANGES.forEach(k=>{
+  $(k).addEventListener('input', ()=>{ $(k+'_n').value=$(k).value; onChange(); });
+  $(k+'_n').addEventListener('input', ()=>{ $(k).value=$(k+'_n').value; onChange(); });
+  $(k+'_n').addEventListener('change', ()=>{ $(k).value=$(k+'_n').value; onChange(); });
+});
+CHECKS.forEach(k=> $(k).addEventListener('change', ()=>{ syncGroups(); onChange(); }));
+OTHERS.forEach(k=> $(k).addEventListener('change', onChange));
+$('binarizeMethod').addEventListener('change', onChange);
+$('deskewMode').addEventListener('change', ()=>{ syncGroups(); onChange(); });
+$('deskewPageMode').addEventListener('change', ()=>{ syncGroups(); onChange(); });
+$('coverPageCount').addEventListener('input', onChange);
+$('coverPageCount').addEventListener('change', onChange);
+$('manualCropEnabled').addEventListener('change', ()=>{ syncGroups(); onChange(); });
+$('manualCropPageMode').addEventListener('change', ()=>{ syncGroups(); onChange(); });
+MARGIN_GROUPS.forEach(g=>MARGIN_KEYS.forEach(k=>{
+  $(g+'_'+k).addEventListener('input', onChange);
+  $(g+'_'+k).addEventListener('change', onChange);
+}));
+// 切换单位时按原始页尺寸自动换算已填数值
+$('manualCropUnit').addEventListener('change', async ()=>{
+  const from = (CFG && CFG.manualCropUnit) || 'px';
+  const to = $('manualCropUnit').value;
+  onChange();
+  if(from===to || !OPENED) return;
+  try{
+    const d = await suggestCrop(PAGE);
+    MARGIN_GROUPS.forEach(g=>MARGIN_KEYS.forEach(k=>{
+      const el = $(g+'_'+k), v = parseFloat(el.value)||0;
+      const side = (k==='left'||k==='right') ? d.width : d.height;
+      const nv = (to==='percent') ? (v*100/side) : (v*side/100);
+      el.value = Math.round(nv*100)/100;
+    }));
+    cropMsg('已按原始页尺寸把边距换算为'+(to==='percent'?'百分比':'像素')+'。');
+    onChange();
+  }catch(e){ cropMsg('单位已切换，已填数值请自行核对。'); }
+});
+
+document.querySelectorAll('.chip[data-w]').forEach(b=>b.addEventListener('click',()=>{
+  $('targetW').value=b.dataset.w; $('targetH').value=b.dataset.h;
+  $('outputDPI').value=b.dataset.dpi; $('fitEnabled').checked=true; syncGroups(); onChange();
+}));
+
+function onChange(){
+  CFG = cfgFromUI();
+  $('cfgjson').value = JSON.stringify(CFG,null,2);
+  updateCropHint();
+  updateHints();
+  clearTimeout(debounceTimer);
+  debounceTimer = setTimeout(refresh, 180);   // 防抖：拖动滑块时实时但不过载
+}
+
+async function api(url, body){
+  const opt = body===undefined ? {} : {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)};
+  const r = await fetch(url,opt);
+  if(!r.ok){
+    let m = r.statusText;
+    try{ const j = await r.json(); m = j.error||m; }catch(e){}
+    throw new Error(m);
+  }
+  return r;
+}
+
+// ---- 加载文件 ----
+async function loadState(){
+  const r = await api('/api/state'); const s = await r.json();
+  // 先装节点元数据与默认顺序，uiFromCfg → renderFlow 才能显示真实节点名
+  NODES = Array.isArray(s.nodes) && s.nodes.length ? s.nodes : FALLBACK_NODES;
+  DEFAULT_ORDER = normalizeOrder(s.defaultPipeline || FALLBACK_ORDER);
+  if(!CFG) uiFromCfg(s.config); else renderFlow();
+  // -open 只预填路径，绝不自动加载、绝不自动预览
+  if(s.prefill) $('pathInput').value = s.prefill;
+  DEFAULT_OUT = s.defaultOutput || '';
+  setOutPlaceholder();
+  const box=$('presets'); box.innerHTML='';
+  s.presets.forEach(p=>{
+    const b=document.createElement('button'); b.className='chip'; b.textContent=p.name; b.title=p.desc;
+    b.onclick=()=>{ uiFromCfg({...p.config}); refresh();
+      document.querySelectorAll('#presets .chip').forEach(x=>x.classList.remove('active'));
+      b.classList.add('active'); };
+    box.appendChild(b);
+  });
+  // 启动一律空白：只有用户在本页面主动选择/加载 PDF 后才 onOpened() → refresh()
+  OPENED=false; TOTAL=0; PAGE=0;
+  $('empty').style.display='';
+  $('pagebox').style.display='none';
+  $('btnExport').disabled=true; $('btnVerify').disabled=true;
+  updateHints();
+}
+function setOutPlaceholder(){
+  $('outPath').placeholder = DEFAULT_OUT ? '留空默认：'+DEFAULT_OUT : '输出文件路径（留空用默认）';
+}
+function onOpened(path, defaultOut){
+  OPENED=true;
+  if(defaultOut !== undefined){ DEFAULT_OUT = defaultOut || ''; setOutPlaceholder(); }
+  $('outPath').title = DEFAULT_OUT ? '留空时保存为 outputs/'+DEFAULT_OUT : '';
+  $('stFile').textContent = path.split(/[\\/]/).pop() || path;
+  $('stFile').title = path;
+  $('pageTotal').textContent = '/ '+TOTAL;
+  $('stPages').textContent = TOTAL;
+  $('pageNum').max = TOTAL;
+  $('btnExport').disabled=false; $('btnVerify').disabled=false;
+  $('empty').style.display='none';
+  $('pagebox').style.display='block';
+  refresh();
+}
+$('btnBrowse').onclick=()=>$('fileInput').click();
+$('fileInput').onchange=async e=>{
+  const f=e.target.files[0]; if(!f)return;
+  $('exportMsg').textContent='正在上传 '+f.name+' …';
+  const fd=new FormData(); fd.append('file',f);
+  try{
+    const r=await fetch('/api/upload',{method:'POST',body:fd});
+    const j=await r.json(); if(!r.ok) throw new Error(j.error||'上传失败');
+    TOTAL=j.pageCount; $('pathInput').value=f.name+' (已上传)';
+    onOpened(f.name, j.defaultOutput); $('exportMsg').textContent='文件已加载。';
+  }catch(err){ $('exportMsg').textContent='上传失败: '+err.message; $('exportMsg').className='msg err'; }
+};
+$('btnOpen').onclick=async ()=>{
+  const p=$('pathInput').value.trim(); if(!p){ alert('请填写 PDF 路径'); return; }
+  try{
+    const r=await api('/api/open',{path:p}); const j=await r.json();
+    TOTAL=j.pageCount; onOpened(j.path, j.defaultOutput);
+    $('exportMsg').textContent='文件已加载。'; $('exportMsg').className='msg';
+  }catch(err){ alert('加载失败: '+err.message); }
+};
+$('pathInput').addEventListener('keydown',e=>{ if(e.key==='Enter') $('btnOpen').click(); });
+
+// ---- 实时预览 ----
+async function fetchImg(mode){
+  const r=await api('/api/preview',{page:PAGE,mode,config:cfgFromUI()});
+  const blob=await r.blob();
+  return {url:URL.createObjectURL(blob),w:+r.headers.get('X-Page-W'),h:+r.headers.get('X-Page-H'),
+    deskew:{
+      applied:    r.headers.get('X-Deskew-Applied')==='1',
+      angle:      parseFloat(r.headers.get('X-Deskew-Angle'))||0,
+      detected:   parseFloat(r.headers.get('X-Deskew-Detected'))||0,
+      confidence: parseFloat(r.headers.get('X-Deskew-Confidence'))||0,
+      samples:    parseInt(r.headers.get('X-Deskew-Samples'))||0
+    }};
+}
+let lastUrls=[];
+async function refresh(){
+  if(!OPENED) return;
+  const seq=++reqSeq;
+  $('loading').style.display='inline';
+  const t0=performance.now();
+  try{
+    // 处理结果始终取回：右栏「输出尺寸」必须显示输出页尺寸，
+    // 即使在「原始扫描」视图下也不能把原始页尺寸当成输出尺寸。
+    const needBefore = VIEW!=='after';
+    const jobs=[fetchImg('processed')];
+    if(needBefore) jobs.push(fetchImg('original'));
+    const res=await Promise.all(jobs);
+    if(seq!==reqSeq) return;
+    const after=res[0], before=needBefore?res[res.length-1]:null;
+    const base=(VIEW==='before'&&before)?before:after;
+    LAST_DESKEW = after.deskew;
+    naturalW=base.w; naturalH=base.h;
+    outW=after.w; outH=after.h;
+    lastUrls.forEach(u=>URL.revokeObjectURL(u)); lastUrls=[];
+    if(before){ $('imgBefore').src=before.url; lastUrls.push(before.url); }
+    if(after && VIEW!=='before'){ $('imgAfter').src=after.url; lastUrls.push(after.url); }
+    else if(after) URL.revokeObjectURL(after.url);
+    applyView();
+    $('stTime').textContent=Math.round(performance.now()-t0)+' ms';
+    $('stSize').textContent=outW+' × '+outH;
+    $('sizeLabel').textContent=naturalW+' × '+naturalH+' px';
+    $('stPage').textContent=(PAGE+1)+' / '+TOTAL;
+    updateCropHint();
+    updateDeskewHint();
+    updateHints();
+  }catch(err){
+    if(seq===reqSeq){ $('exportMsg').textContent='预览失败: '+err.message; }
+  }finally{ if(seq===reqSeq) $('loading').style.display='none'; }
+}
+function applyView(){
+  const pw=Math.round(naturalW*ZOOM), ph=Math.round(naturalH*ZOOM);
+  $('pagebox').style.width=pw+'px'; $('pagebox').style.height=ph+'px';
+  ['imgBefore','imgAfter'].forEach(id=>{ $(id).style.width=pw+'px'; $(id).style.height=ph+'px'; });
+  const showSplit = VIEW==='split';
+  $('afterWrap').style.display = VIEW==='before' ? 'none':'block';
+  // 处理后图像始终铺满画布，只在分割线右侧裁切显示；
+  // 这样左半边是原始、右半边是处理后，与左上/右上徽标一致。
+  $('afterWrap').style.width = '100%';
+  $('afterWrap').style.clipPath = showSplit
+    ? 'inset(0 0 0 '+Math.round(pw*SPLIT)+'px)' : 'none';
+  $('divider').style.display = showSplit?'block':'none';
+  $('divider').style.left = Math.round(pw*SPLIT)+'px';
+  $('badgeL').style.display = showSplit?'block':'none';
+  $('badgeR').textContent = VIEW==='before' ? '原始扫描' : (isCoverPage() ? '处理后 · 封面直通' : '处理后');
+  $('badgeR').style.display = 'block';
+  $('zoomLabel').textContent=Math.round(ZOOM*100)+'%';
+  $('stage').classList.toggle('split',showSplit);
+}
+function fitWidth(){
+  if(!naturalW)return;
+  const avail=$('stage').clientWidth-50;
+  ZOOM=Math.min(1,avail/naturalW); applyView();
+}
+$('btnFit').onclick=fitWidth;
+$('btnZoomIn').onclick=()=>{ZOOM=Math.min(4,ZOOM*1.25);applyView();};
+$('btnZoomOut').onclick=()=>{ZOOM=Math.max(0.1,ZOOM/1.25);applyView();};
+document.querySelectorAll('#viewmode button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('#viewmode button').forEach(x=>x.classList.remove('on'));
+  b.classList.add('on'); VIEW=b.dataset.v;
+  refresh();
+});
+// 分割拖动
+let dragging=false;
+$('stage').addEventListener('mousedown',e=>{ if(VIEW==='split'){dragging=true;moveSplit(e);} });
+window.addEventListener('mousemove',e=>{ if(dragging)moveSplit(e); });
+window.addEventListener('mouseup',()=>dragging=false);
+function moveSplit(e){
+  const r=$('pagebox').getBoundingClientRect();
+  SPLIT=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width));
+  applyView();
+}
+// 翻页
+function goto(p){ if(!OPENED)return; PAGE=Math.max(0,Math.min(TOTAL-1,p)); $('pageNum').value=PAGE+1; refresh(); }
+$('btnPrev').onclick=()=>goto(PAGE-1);
+$('btnNext').onclick=()=>goto(PAGE+1);
+$('pageNum').onchange=()=>goto(parseInt($('pageNum').value||'1')-1);
+window.addEventListener('keydown',e=>{
+  if(document.activeElement.tagName==='INPUT'||document.activeElement.tagName==='TEXTAREA')return;
+  if(e.key==='ArrowLeft')goto(PAGE-1); if(e.key==='ArrowRight')goto(PAGE+1);
+});
+
+// ---- 页面纠偏：检测倾斜角 / 把检测值固定为手动角度 ----
+function deskewMsg(t){ $('deskewMsg').textContent = t; }
+async function detectDeskew(page){
+  const r = await api('/api/deskew/detect',{page,config:cfgFromUI()});
+  return await r.json();
+}
+function parityIndex(wantOdd){
+  const curOdd = (PAGE+1)%2===1;
+  let i = (curOdd===wantOdd) ? PAGE : PAGE+1;
+  if(i>=TOTAL) i = PAGE-1;
+  return Math.max(0,Math.min(TOTAL-1,i));
+}
+function describeDetect(d){
+  return '第 '+d.page+' 页（'+(d.parity==='odd'?'奇':'偶')+'）检测 '+fmtAngle(d.detected)+
+    '，置信度 '+confLabel(d.confidence)+'，'+d.samples+' 采样点'+(d.passthrough?'（封面直通页）':'');
+}
+// 切到「仅手动角度」后，导出每页都使用固定角，不再逐页检测（速度更快、整册一致）
+function applyManualAngles(odd, even, all){
+  $('deskewMode').value = 'manual';
+  $('deskewEnabled').checked = true;
+  if($('deskewPageMode').value==='oddEven'){
+    $('deskewAngleOdd').value  = odd.toFixed(2);
+    $('deskewAngleEven').value = even.toFixed(2);
+  }else{
+    $('deskewAngle').value = all.toFixed(2);
+  }
+  syncGroups(); onChange();
+}
+$('btnDeskewDetect').onclick=async ()=>{
+  if(!OPENED){ deskewMsg('请先加载 PDF 文件。'); return; }
+  deskewMsg('正在检测…');
+  try{
+    const d = await detectDeskew(PAGE);
+    LAST_DETECT = d;
+    deskewMsg(describeDetect(d)+'。检测输入与实际旋转所用图像完全同源。');
+  }catch(e){ deskewMsg('检测失败: '+e.message); }
+};
+$('btnDeskewDetectBoth').onclick=async ()=>{
+  if(!OPENED){ deskewMsg('请先加载 PDF 文件。'); return; }
+  deskewMsg('正在分别检测奇偶页…');
+  try{
+    const [a,b] = await Promise.all([detectDeskew(parityIndex(true)), detectDeskew(parityIndex(false))]);
+    LAST_DETECT_BOTH = {odd:a,even:b};
+    $('deskewPageMode').value = 'oddEven';
+    applyManualAngles(a.detected, b.detected, a.detected);
+    deskewMsg('已固定奇偶页角度：'+describeDetect(a)+'；'+describeDetect(b)+'。模式已切换为「仅手动角度」，导出不再逐页检测。');
+  }catch(e){ deskewMsg('检测失败: '+e.message); }
+};
+$('btnDeskewFill').onclick=async ()=>{
+  if(!OPENED){ deskewMsg('请先加载 PDF 文件。'); return; }
+  try{
+    const d = (LAST_DETECT && LAST_DETECT.page===PAGE+1) ? LAST_DETECT : await detectDeskew(PAGE);
+    const v = d.detected;
+    if($('deskewPageMode').value==='oddEven'){
+      if(d.parity==='odd') $('deskewAngleOdd').value = v.toFixed(2);
+      else                 $('deskewAngleEven').value = v.toFixed(2);
+      $('deskewMode').value = 'manual'; $('deskewEnabled').checked = true;
+      syncGroups(); onChange();
+      deskewMsg('已把 '+fmtAngle(v)+' 填入'+(d.parity==='odd'?'奇数页':'偶数页')+'角度，另一组保持不变。');
+    }else{
+      applyManualAngles(v, v, v);
+      deskewMsg('已把 '+fmtAngle(v)+' 固定为所有页的手动角度，模式切换为「仅手动角度」，导出不会逐页重算。');
+    }
+  }catch(e){ deskewMsg('检测失败: '+e.message); }
+};
+
+// ---- 手动切边：自动检测建议值 / 奇偶页工具 ----
+function cropMsg(t){ $('suggestMsg').textContent = t; }
+async function suggestCrop(page){
+  const r = await api('/api/crop/suggest',{page,config:cfgFromUI()});
+  return await r.json();
+}
+function fillMargins(group, d, unit){
+  // 优先用按墨量分布得到的稳健内容边界，避免扫描边缘黑线让建议值退化成 0
+  const key = unit==='percent' ? 'percent' : 'px';
+  const src = (d.recommend && d.recommend[key]) ? d.recommend[key] : d[key];
+  MARGIN_KEYS.forEach(k=>{
+    const v = src[k];
+    $(group+'_'+k).value = unit==='percent' ? Math.round(v*100)/100 : Math.round(v);
+  });
+}
+function afterSuggestFill(){
+  $('manualCropEnabled').checked = true;
+  $('cropEnabled').checked = false;   // 建议值相对原始页，避免与自动切边重复裁切
+  syncGroups();
+  onChange();
+}
+$('btnSuggestCur').onclick=async ()=>{
+  if(!OPENED){ cropMsg('请先加载 PDF 文件。'); return; }
+  cropMsg('正在检测…');
+  try{
+    const d = await suggestCrop(PAGE);
+    const split = $('manualCropPageMode').value==='oddEven';
+    const target = split ? (d.parity==='odd'?'manualCropOdd':'manualCropEven') : 'manualCropAll';
+    fillMargins(target, d, $('manualCropUnit').value);
+    afterSuggestFill();
+    cropMsg('已按第 '+d.page+' 页（'+(d.parity==='odd'?'奇':'偶')+'，'+d.width+'×'+d.height+
+      '）检测填入；已关闭自动切边以防重复裁切。');
+  }catch(e){ cropMsg('检测失败: '+e.message); }
+};
+$('btnSuggestBoth').onclick=async ()=>{
+  if(!OPENED){ cropMsg('请先加载 PDF 文件。'); return; }
+  const idxFor = wantOdd=>{
+    const curOdd = (PAGE+1)%2===1;
+    let i = (curOdd===wantOdd) ? PAGE : PAGE+1;
+    if(i>=TOTAL) i = PAGE-1;
+    return Math.max(0,Math.min(TOTAL-1,i));
+  };
+  cropMsg('正在分别检测奇偶页…');
+  try{
+    const [a,b] = await Promise.all([suggestCrop(idxFor(true)), suggestCrop(idxFor(false))]);
+    const unit = $('manualCropUnit').value;
+    fillMargins('manualCropOdd', a, unit);
+    fillMargins('manualCropEven', b, unit);
+    $('manualCropPageMode').value = 'oddEven';
+    afterSuggestFill();
+    cropMsg('已分别按第 '+a.page+' 页（奇）与第 '+b.page+' 页（偶）检测填入；已关闭自动切边。');
+  }catch(e){ cropMsg('检测失败: '+e.message); }
+};
+$('btnMirror').onclick=()=>{
+  $('manualCropPageMode').value = 'oddEven';
+  $('manualCropEven_left').value   = $('manualCropOdd_right').value;
+  $('manualCropEven_right').value  = $('manualCropOdd_left').value;
+  $('manualCropEven_top').value    = $('manualCropOdd_top').value;
+  $('manualCropEven_bottom').value = $('manualCropOdd_bottom').value;
+  $('manualCropEnabled').checked = true;
+  syncGroups(); onChange();
+  cropMsg('已用奇数页左右互换生成偶数页参数（上下保持不变）。');
+};
+
+// ---- 导出 ----
+$('btnExport').onclick=async ()=>{
+  if(!OPENED)return;
+  $('btnExport').disabled=true;
+  $('exportMsg').className='msg'; $('exportMsg').textContent='正在启动导出…';
+  $('btnDownload').style.display='none';
+  try{
+    const r=await api('/api/export',{config:cfgFromUI(),output:$('outPath').value.trim()});
+    const j=await r.json(); jobId=j.id;
+    clearInterval(pollTimer); pollTimer=setInterval(poll,600); poll();
+  }catch(err){
+    $('exportMsg').textContent='导出失败: '+err.message; $('exportMsg').className='msg err';
+    $('btnExport').disabled=false;
+  }
+};
+async function poll(){
+  if(!jobId)return;
+  try{
+    const r=await api('/api/export/status?id='+encodeURIComponent(jobId)); const j=await r.json();
+    $('progBar').style.width=(j.done/Math.max(1,j.total)*100)+'%';
+    $('exportMsg').textContent=j.message||j.status;
+    if(j.status==='done'){
+      clearInterval(pollTimer); $('btnExport').disabled=false;
+      $('exportMsg').className='msg ok';
+      const name=(j.output||'').split(/[\\/]/).pop();
+      $('btnDownload').textContent = name ? '下载 '+name : '下载结果文件';
+      $('btnDownload').title = j.output || '';
+      $('btnDownload').style.display='block';
+    }else if(j.status==='error'){
+      clearInterval(pollTimer); $('btnExport').disabled=false;
+      $('exportMsg').className='msg err';
+    }
+  }catch(e){}
+}
+$('btnDownload').onclick=()=>{ if(jobId) location.href='/api/export/download?id='+encodeURIComponent(jobId); };
+
+// ---- 一致性校验 ----
+$('btnVerify').onclick=async ()=>{
+  const box=$('verifyResult'); box.className=''; box.innerHTML='<span class="spin"></span> 校验中…';
+  try{
+    const r=await api('/api/verify',{page:PAGE,config:cfgFromUI()}); const j=await r.json();
+    box.className='verify-result '+(j.identical?'ok':'bad');
+    box.innerHTML='<b>'+(j.identical?'✓ 完全一致':'✗ 存在差异')+'</b><br>'+j.detail;
+  }catch(err){ box.className='verify-result bad'; box.textContent='校验失败: '+err.message; }
+};
+$('btnCopy').onclick=()=>{ $('cfgjson').select(); document.execCommand('copy'); $('btnCopy').textContent='已复制 ✓';
+  setTimeout(()=>$('btnCopy').textContent='复制参数',1200); };
+
+loadState().catch(e=>console.error(e));
+</script>
+</body>
+</html>

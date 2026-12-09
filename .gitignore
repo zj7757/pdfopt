@@ -1,0 +1,18 @@
+# 编译产物（源码 + build.bat 即可重建）
+*.exe
+*.exe~
+
+# 运行输出、样本与截图
+outputs/
+*.pdf
+*.png
+*.jpg
+*.jpeg
+
+# Go 临时文件
+*.test
+*.out
+
+# 编辑器 / 系统文件
+.DS_Store
+Thumbs.db
