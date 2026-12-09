@@ -115,7 +115,9 @@ type Config struct {
 	ReflowWordGap       int    `json:"reflowWordGap"`       // 排版阶段：词/片段间距 px（类似 -gx）
 	ReflowColumnGap     int    `json:"reflowColumnGap"`     // 排版阶段：输出两栏之间的间距 px
 	ReflowMinLineHeight int    `json:"reflowMinLineHeight"` // 识别阶段：源页墨带高度小于它的行当作噪点丢弃；与行间距无关
-	ReflowScale         float64 `json:"reflowScale"`        // 分页模式下的缩放系数
+	ReflowFontSize      int    `json:"reflowFontSize"`      // 输出字号：目标文字高度 px；0=自动（沿用源页字号 × ReflowScale）
+	ReflowIndent        int    `json:"reflowIndent"`        // 段首缩进：每段第一行左侧留白 px；0=不缩进
+	ReflowScale         float64 `json:"reflowScale"`        // 在字号基础上再整体缩放的系数（分页模式）
 	ReflowMaxPages      int    `json:"reflowMaxPages"`      // 单个源页最多输出页数
 	ReflowKeepFigures   bool   `json:"reflowKeepFigures"`   // 高块作为插图整体缩放，不拆行
 
@@ -229,6 +231,8 @@ func DefaultConfig() Config {
 		ReflowWordGap:         8,
 		ReflowColumnGap:       36,
 		ReflowMinLineHeight:   8,
+		ReflowFontSize:        0,
+		ReflowIndent:          0,
 		ReflowScale:           1.0,
 		ReflowMaxPages:        20,
 		ReflowKeepFigures:     true,
@@ -310,8 +314,10 @@ func Presets() []Preset {
 	r.ReflowTargetColumns = 1
 	r.ReflowMode = "paginate"
 	r.ReflowBreakMode = "auto"
+	r.ReflowFontSize = 0  // 自动：沿用源页字号 × 缩放系数
+	r.ReflowIndent = 0    // 段首不缩进；中文书刊可设 2 × 字号
 	presets = append(presets, Preset{
-		Name: "文字重排（墨水屏）", Desc: "位图级分行/断词/换行重排，单栏输出；一个源页可拆成多页", Config: r,
+		Name: "文字重排（墨水屏）", Desc: "位图级分行/断词/换行重排，段落两端对齐；单栏输出，一源页可拆多页", Config: r,
 	})
 
 	return presets
@@ -522,6 +528,19 @@ func (c *Config) Normalize() {
 	if c.ReflowMinLineHeight > 80 {
 		c.ReflowMinLineHeight = 80
 	}
+	// 字号 0=自动（按源页中位行高 × ReflowScale），其余为输出文字目标高度 px。
+	if c.ReflowFontSize < 0 {
+		c.ReflowFontSize = 0
+	}
+	if c.ReflowFontSize > 200 {
+		c.ReflowFontSize = 200
+	}
+	if c.ReflowIndent < 0 {
+		c.ReflowIndent = 0
+	}
+	if c.ReflowIndent > 400 {
+		c.ReflowIndent = 400
+	}
 	if c.ReflowScale < 0.4 {
 		c.ReflowScale = 0.4
 	}
@@ -547,6 +566,9 @@ func (c *Config) Normalize() {
 	}
 	if c.ReflowMarginY > c.TargetH/3 {
 		c.ReflowMarginY = c.TargetH / 3
+	}
+	if c.ReflowIndent > c.TargetW/2 {
+		c.ReflowIndent = c.TargetW / 2
 	}
 	if c.OutputDPI < 1 {
 		c.OutputDPI = 200

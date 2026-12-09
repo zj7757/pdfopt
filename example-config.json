@@ -51,6 +51,8 @@
   "reflowWordGap": 8,
   "reflowColumnGap": 36,
   "reflowMinLineHeight": 8,
+  "reflowFontSize": 0,
+  "reflowIndent": 0,
   "reflowThreshold": 180,
   "reflowMaxPages": 20,
   "reflowKeepFigures": true,

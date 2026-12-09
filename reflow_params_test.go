@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"hash/fnv"
 	"image"
 	"strings"
 	"testing"
@@ -13,13 +14,17 @@ import (
 func sigPages(pages []PageResult) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "n=%d;", len(pages))
+	h := fnv.New64a()
 	for i, p := range pages {
 		if i >= 4 {
 			fmt.Fprintf(&b, "...;")
 			break
 		}
 		fmt.Fprintf(&b, "%dx%d:k%d;", p.Width(), p.Height(), countBlack(p.Gray))
+		h.Write(p.Gray.Pix)
 	}
+	// 仅比较黑像素数会漏掉「像素总数相同但位置不同」的情况（断行模式尤其明显）。
+	fmt.Fprintf(&b, "hash=%x", h.Sum64())
 	return b.String()
 }
 
@@ -53,6 +58,53 @@ func twoColumnPage() *image.Gray {
 			}
 		}
 	}
+	return g
+}
+
+// spacedWordsPage 每行 5 个长词、词间 60px 空白：按词断与按字断的结果必然不同，
+// 因为按字断会在词内部按估算字宽切分。
+func spacedWordsPage() *image.Gray {
+	g := image.NewGray(image.Rect(0, 0, 900, 1200))
+	for i := range g.Pix {
+		g.Pix[i] = 255
+	}
+	for y0 := 120; y0 < 600; y0 += 44 {
+		x := 90
+		for word := 0; word < 5; word++ {
+			for k := 0; k < 8; k++ {
+				x0 := x + k*22
+				for yy := y0; yy < y0+9; yy++ {
+					for xx := x0; xx < x0+14; xx++ {
+						g.Pix[yy*900+xx] = 0
+					}
+				}
+			}
+			x += 8*22 + 60
+		}
+	}
+	return g
+}
+
+// twoColumnDistinctPage 左右两栏内容宽度不同，验证源栏数改变读取顺序后输出确实不同。
+func twoColumnDistinctPage() *image.Gray {
+	g := image.NewGray(image.Rect(0, 0, 900, 1200))
+	for i := range g.Pix {
+		g.Pix[i] = 255
+	}
+	draw := func(xbase, chars int) {
+		for y0 := 120; y0 < 700; y0 += 44 {
+			for k := 0; k < chars; k++ {
+				x0 := xbase + k*22
+				for yy := y0; yy < y0+9; yy++ {
+					for xx := x0; xx < x0+14; xx++ {
+						g.Pix[yy*900+xx] = 0
+					}
+				}
+			}
+		}
+	}
+	draw(60, 12)
+	draw(500, 6)
 	return g
 }
 
@@ -228,10 +280,10 @@ func TestParamTargetColumns(t *testing.T) {
 func TestParamSourceColumns(t *testing.T) {
 	base := reflowTestConfig()
 	base.ReflowSourceColumns = 1
-	a := RenderPages(base, image.Image(twoColumnPage()), 0)
+	a := RenderPages(base, image.Image(twoColumnDistinctPage()), 0)
 	d := *base
 	d.ReflowSourceColumns = 2
-	b := RenderPages(&d, image.Image(twoColumnPage()), 0)
+	b := RenderPages(&d, image.Image(twoColumnDistinctPage()), 0)
 	if sigPages(a) == sigPages(b) {
 		t.Fatalf("源栏数 1→2 输出未变化: %s", sigPages(a))
 	}
@@ -243,10 +295,10 @@ func TestParamSourceColumns(t *testing.T) {
 func TestParamBreakMode(t *testing.T) {
 	base := reflowTestConfig()
 	base.ReflowBreakMode = "word"
-	a := RenderPages(base, image.Image(textPage()), 0)
+	a := RenderPages(base, image.Image(spacedWordsPage()), 0)
 	d := *base
 	d.ReflowBreakMode = "char"
-	b := RenderPages(&d, image.Image(textPage()), 0)
+	b := RenderPages(&d, image.Image(spacedWordsPage()), 0)
 	if sigPages(a) == sigPages(b) {
 		t.Fatalf("断行 word→char 输出未变化: %s", sigPages(a))
 	}
