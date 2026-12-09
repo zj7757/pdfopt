@@ -162,21 +162,25 @@ func (w *PDFWriter) ensureOffset(id int) {
 func (w *PDFWriter) endObj() { w.writeString("endobj\n") }
 
 func (w *PDFWriter) init() {
-	// 1: Catalog
+	// 1: Catalog。Pages 对象延后到 Close 写，因为文字重排会让一个源页
+	// 生成多页，导出前无法预知实际页数。
 	w.beginObj(1)
 	w.writeString("<< /Type /Catalog /Pages 2 0 R >>\n")
 	w.endObj()
+}
 
-	// 2: Pages（Kid 编号规则：3+3i 为每页的 Page 对象）
+// writePages 按真实写入页数补上 /Pages 对象（Kid 编号：3+3i 为 Page 对象）。
+func (w *PDFWriter) writePages() {
 	w.beginObj(2)
 	var kids bytes.Buffer
-	kids.WriteString(fmt.Sprintf("<< /Type /Pages /Count %d /Kids [", w.total))
-	for i := 0; i < w.total; i++ {
+	kids.WriteString(fmt.Sprintf("<< /Type /Pages /Count %d /Kids [", w.done))
+	for i := 0; i < w.done; i++ {
 		kids.WriteString(fmt.Sprintf("%d 0 R ", 3+3*i))
 	}
 	kids.WriteString("] >>\n")
 	w.writeString(kids.String())
 	w.endObj()
+	w.total = w.done
 }
 
 // AddPage 写入一页。res 必须是 Render 的输出（预览与导出共用）。
@@ -227,6 +231,7 @@ func (w *PDFWriter) Close(title string) error {
 	if w.done == 0 {
 		w.init()
 	}
+	w.writePages()
 	// Info 对象
 	idInfo := len(w.offsets)
 	w.beginObj(idInfo)

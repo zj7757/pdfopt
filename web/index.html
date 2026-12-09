@@ -289,6 +289,10 @@
   <symbol id="ic-ruler" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
     <rect x="2" y="7" width="20" height="10" rx="2"/><path d="M6 7v4M10 7v3M14 7v4M18 7v3"/>
   </symbol>
+  <symbol id="ic-reflow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3 6h13M3 10h18M3 14h13M3 18h9"/>
+    <path d="M17 15l4 3-4 3M16 18h5"/>
+  </symbol>
   <symbol id="ic-fit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
     <path d="M9 3H3v6M15 3h6v6M21 15v6h-6M3 15v6h6"/><rect x="8" y="8" width="8" height="8" rx="1"/>
   </symbol>
@@ -346,7 +350,7 @@
             <label for="coverKeepOriginalSize" style="font-size:12px;font-weight:500">封面保持原始尺寸</label>
             <span class="sw"><input type="checkbox" id="coverKeepOriginalSize"><i></i></span>
           </div>
-          <div class="desc" style="margin:0 0 6px">勾选后连第 9 步页面适配也跳过，PDF 中该页尺寸随原图，可能与正文页不同。</div>
+          <div class="desc" style="margin:0 0 6px">勾选后连第 10 步页面适配也跳过，PDF 中该页尺寸随原图，可能与正文页不同。</div>
           <div class="hint info" id="hintCover">未启用：全部页面走同一条处理管线。</div>
         </div>
       </div>
@@ -429,7 +433,7 @@
       <div class="flow-arrow"><span>灰度已定 · 接下来改变页面尺寸</span><b>↓</b></div>
 
       <div class="stage-box b">
-        <div class="stage-head"><span class="stage-tag">阶段 B</span><b>几何调整</b><small>6–9 · 转正、裁切与适配</small></div>
+        <div class="stage-head"><span class="stage-tag">阶段 B</span><b>几何调整</b><small>6–10 · 转正、裁切、重排与适配</small></div>
 
         <h3>6 · 页面纠偏（倾斜校正）<span class="state" id="st-deskew">—</span></h3>
         <div class="group" id="g-deskew">
@@ -459,7 +463,7 @@
             <label for="deskewKeepSize" style="font-size:12px;font-weight:500">保持原尺寸（可能裁掉四角）</label>
             <span class="sw"><input type="checkbox" id="deskewKeepSize"><i></i></span>
           </div>
-          <div class="desc" style="margin:0 0 6px">默认关闭：按旋转外接矩形扩展画布，不裁掉任何内容；页面会略变大，通常由第 9 步统一尺寸。</div>
+          <div class="desc" style="margin:0 0 6px">默认关闭：按旋转外接矩形扩展画布，不裁掉任何内容；页面会略变大，通常由第 10 步统一尺寸。</div>
           <div class="group-head" style="margin-top:10px;margin-bottom:2px">
             <label for="deskewCover" style="font-size:12px;font-weight:500">封面直通页也纠偏</label>
             <span class="sw"><input type="checkbox" id="deskewCover"><i></i></span>
@@ -553,7 +557,55 @@
         </div>
         <div class="step-arrow"></div>
 
-        <h3>9 · 页面适配<span class="state" id="st-fit">—</span></h3>
+        <h3>9 · 文字重排<span class="state" id="st-reflow">—</span></h3>
+        <div class="group" id="g-reflow">
+          <div class="group-head">
+            <label for="reflowEnabled">启用文字重排（参照 k2pdfopt）</label>
+            <span class="sw"><input type="checkbox" id="reflowEnabled"><i></i></span>
+          </div>
+          <div class="desc">不依赖 OCR：按投影分行、在空白/字距处断成片段，按目标页宽重新换行排布。一个源页可排成多页。</div>
+          <div class="row"><label>排版</label>
+            <select id="reflowMode" style="flex:1;width:auto">
+              <option value="paginate">自动分页（按内容换页）</option>
+              <option value="fit">整页缩放（压到 1 页）</option>
+            </select></div>
+          <div class="row"><label>源栏数</label>
+            <select id="reflowSourceColumns" style="flex:1;width:auto">
+              <option value="0">自动检测</option>
+              <option value="1">单栏</option>
+              <option value="2">双栏（左栏读完读右栏）</option>
+            </select></div>
+          <div class="row"><label>输出栏</label>
+            <select id="reflowTargetColumns" style="flex:1;width:auto">
+              <option value="1">单栏</option>
+              <option value="2">双栏</option>
+            </select></div>
+          <div class="row"><label>断行</label>
+            <select id="reflowBreakMode" style="flex:1;width:auto">
+              <option value="auto">自动（中文按字距 / 西文按空白）</option>
+              <option value="word">按词（空白间隙）</option>
+              <option value="char">按估算字宽</option>
+            </select></div>
+          <div class="row"><label>缩放</label><input type="range" id="reflowScale" min="0.4" max="2" step="0.05"><input type="number" class="num" id="reflowScale_n" step="0.05"></div>
+          <div class="row"><label>左/右边距</label><input type="number" class="num" id="reflowMarginX" step="1" style="width:72px"><span class="unit">px</span></div>
+          <div class="row"><label>上/下边距</label><input type="number" class="num" id="reflowMarginY" step="1" style="width:72px"><span class="unit">px</span></div>
+          <div class="row"><label>行间距</label><input type="number" class="num" id="reflowLineGap" step="1" style="width:72px"><span class="unit">px</span></div>
+          <div class="row"><label>词间距</label><input type="number" class="num" id="reflowWordGap" step="1" style="width:72px"><span class="unit">px</span></div>
+          <div class="row"><label>栏间距</label><input type="number" class="num" id="reflowColumnGap" step="1" style="width:72px"><span class="unit">px</span></div>
+          <div class="row"><label>最小行高</label><input type="number" class="num" id="reflowMinLineHeight" step="1" style="width:72px"><span class="unit">px</span></div>
+          <div class="row"><label>墨迹阈值</label><input type="number" class="num" id="reflowThreshold" step="1" style="width:72px"></div>
+          <div class="row"><label>最多页数</label><input type="number" class="num" id="reflowMaxPages" step="1" style="width:72px"><span class="unit" style="width:auto;color:var(--muted)">/ 每源页</span></div>
+          <div class="group-head" style="margin-top:10px;margin-bottom:2px">
+            <label for="reflowKeepFigures" style="font-size:12px;font-weight:500">插图/公式整块保留</label>
+            <span class="sw"><input type="checkbox" id="reflowKeepFigures"><i></i></span>
+          </div>
+          <div class="crophint" id="reflowHint">—</div>
+          <div class="hint info" id="hintReflow">—</div>
+          <div class="hint">重排位于「页面适配」之前时，输出页就是最终画布；若把它拖到适配之后，适配节点会对重排产生的每一页再次缩放。预览工具条会显示重排产生的子页，可逐页查看。</div>
+        </div>
+        <div class="step-arrow"></div>
+
+        <h3>10 · 页面适配<span class="state" id="st-fit">—</span></h3>
         <div class="group" id="g-fit">
           <div class="group-head">
             <label for="fitEnabled">缩放到目标尺寸</label>
@@ -572,13 +624,13 @@
       <div class="flow-arrow"><span>像素不再变化 · 只剩编码与容器</span><b>↓</b></div>
 
       <div class="stage-box c">
-        <div class="stage-head"><span class="stage-tag">阶段 C</span><b>编码输出</b><small>10 · 不改任何像素</small></div>
-        <h3>10 · 输出编码<span class="state" id="st-enc">—</span></h3>
+        <div class="stage-head"><span class="stage-tag">阶段 C</span><b>编码输出</b><small>11 · 不改任何像素</small></div>
+        <h3>11 · 输出编码<span class="state" id="st-enc">—</span></h3>
         <div class="group" id="g-enc">
           <div class="row"><label>质量</label><input type="range" id="jpegQuality" min="30" max="100" step="1"><input type="number" class="num" id="jpegQuality_n"></div>
           <div class="row"><label>输出 DPI</label><input type="number" class="num" id="outputDPI" style="width:72px"><span class="unit">dpi</span></div>
           <div class="hint info" id="hintEnc">质量 100 = 无损；低于 100 = JPEG 有损。</div>
-          <div class="hint">输出 DPI 只换算 PDF 的 MediaBox（pt = 像素 × 72 / DPI），与第 9 步是否缩放无关，也不改变像素；它放在这里是因为属于写出阶段。</div>
+          <div class="hint">输出 DPI 只换算 PDF 的 MediaBox（pt = 像素 × 72 / DPI），与第 10 步是否缩放无关，也不改变像素；它放在这里是因为属于写出阶段。</div>
         </div>
       </div>
 
@@ -589,9 +641,9 @@
       <div class="flow-card">
         <div class="flow-head">
           <span class="flow-logo"><svg aria-hidden="true"><use href="#ic-flow"></use></svg></span>
-          <div><b>处理流程 · 拖动排序</b><small id="flowCount">10 个节点 · 当前为默认顺序</small></div>
+          <div><b>处理流程 · 拖动排序</b><small id="flowCount">11 个节点 · 当前为默认顺序</small></div>
           <div class="grow"></div>
-          <button class="btn sm" id="btnFlowReset" title="恢复 1→10 的默认执行顺序">恢复默认</button>
+          <button class="btn sm" id="btnFlowReset" title="恢复 1→11 的默认执行顺序">恢复默认</button>
         </div>
         <div class="flow-tip">按住节点横向拖动即可改变执行顺序，也可用节点下方 <b>‹ / ›</b> 微调；可横向滚动查看全部节点。
           节点左上角是<b>当前执行序号</b>，名称里的数字是功能固定编号。顺序一经调整，预览与导出同时生效。</div>
@@ -605,6 +657,13 @@
           <input type="number" id="pageNum" value="1" min="1">
           <span id="pageTotal" style="font-size:12px;color:var(--muted)">/ —</span>
           <button class="btn sm" id="btnNext">下一页 ›</button>
+        </div>
+        <div class="sep" id="subPagerSep" style="display:none"></div>
+        <div class="pager" id="subPager" style="display:none" title="文字重排把当前源页拆成的子页">
+          <button class="btn sm" id="btnSubPrev">‹</button>
+          <span style="font-size:12px;color:var(--muted)">重排页</span>
+          <span id="subLabel" style="font-size:12px;font-weight:600">1/1</span>
+          <button class="btn sm" id="btnSubNext">›</button>
         </div>
         <div class="sep"></div>
         <div class="viewmode" id="viewmode">
@@ -677,6 +736,8 @@ let CFG = null, PAGE = 0, TOTAL = 0, OPENED = false, DEFAULT_OUT = '';
 let ZOOM = 1, VIEW = 'split', SPLIT = 0.5, jobId = null, pollTimer = null;
 let debounceTimer = null, reqSeq = 0, naturalW = 0, naturalH = 0, outW = 0, outH = 0;
 let LAST_DESKEW = null, LAST_DETECT = null, LAST_DETECT_BOTH = null;
+// 文字重排后一个源页可拆成多个子页：SUBPAGE 是当前子页(0-based)，SUBTOTAL 是当前源页的子页数。
+let SUBPAGE = 0, SUBTOTAL = 1, LAST_REFLOW = null;
 
 // ---- 可拖动流程：节点元数据和执行顺序 ----
 // NODES / DEFAULT_ORDER 由 /api/state 下发；FALLBACK 保证旧后端或单测环境也能工作。
@@ -690,8 +751,9 @@ const FALLBACK_NODES = [
   {id:'deskew',name:'6 · 页面纠偏',stage:'geometry'},
   {id:'autoCrop',name:'7 · 自动切边',stage:'geometry'},
   {id:'manualCrop',name:'8 · 手动切边',stage:'geometry'},
-  {id:'fit',name:'9 · 页面适配',stage:'geometry'},
-  {id:'encode',name:'10 · 输出编码',stage:'output',fixed:true}
+  {id:'reflow',name:'9 · 文字重排',stage:'geometry'},
+  {id:'fit',name:'10 · 页面适配',stage:'geometry'},
+  {id:'encode',name:'11 · 输出编码',stage:'output',fixed:true}
 ];
 const FALLBACK_ORDER = FALLBACK_NODES.map(n=>n.id);
 
@@ -705,6 +767,7 @@ const NODE_STYLE = {
   deskew:     {icon:'ic-deskew',     c1:'#52b2eb', c2:'#1b7cba'},
   autoCrop:   {icon:'ic-crop',       c1:'#5fc987', c2:'#26864a'},
   manualCrop: {icon:'ic-ruler',      c1:'#edb54d', c2:'#bf7d13'},
+  reflow:     {icon:'ic-reflow',     c1:'#ec6a8c', c2:'#c12f5c'},
   fit:        {icon:'ic-fit',        c1:'#a48cf0', c2:'#6b4fd0'},
   encode:     {icon:'ic-encode',     c1:'#93a0b2', c2:'#4e5b6e'}
 };
@@ -747,12 +810,17 @@ function isDefaultOrder(ids){
 // ---- 参数绑定：滑块与数字框双向联动 ----
 const RANGES = ['gamma','blackPoint','whitePoint','darken','binarizeThresh','adaptiveWindow',
   'adaptiveBias','maxInkRatio','boldRadius','despeckle','cropThreshold','cropPadding','cropMinPixels','jpegQuality',
-  'deskewMaxAngle','deskewStep','deskewThreshold'];
+  'deskewMaxAngle','deskewStep','deskewThreshold','reflowScale'];
 const CHECKS = ['levelsEnabled','binarize','inkGuard','boldEnabled','cropEnabled','fitEnabled',
-  'coverPassthrough','coverKeepOriginalSize','deskewEnabled','deskewKeepSize','deskewCover'];
+  'coverPassthrough','coverKeepOriginalSize','deskewEnabled','deskewKeepSize','deskewCover',
+  'reflowEnabled','reflowKeepFigures'];
 const OTHERS = ['binarizeMethod','targetW','targetH','outputDPI','dpi',
-  'deskewMode','deskewPageMode','deskewAngle','deskewAngleOdd','deskewAngleEven'];
-const SELECT_KEYS = ['binarizeMethod','deskewMode','deskewPageMode'];
+  'deskewMode','deskewPageMode','deskewAngle','deskewAngleOdd','deskewAngleEven',
+  'reflowSourceColumns','reflowTargetColumns','reflowMode','reflowBreakMode',
+  'reflowMarginX','reflowMarginY','reflowLineGap','reflowWordGap','reflowColumnGap',
+  'reflowMinLineHeight','reflowThreshold','reflowMaxPages'];
+const SELECT_KEYS = ['binarizeMethod','deskewMode','deskewPageMode',
+  'reflowMode','reflowBreakMode'];
 const MARGIN_KEYS = ['left','top','right','bottom'];
 const MARGIN_GROUPS = ['manualCropAll','manualCropOdd','manualCropEven'];
 
@@ -818,6 +886,22 @@ function uiFromCfg(c){
       $(g+'_'+k).value = v;
     });
   });
+  // 旧配置/旧预设可能没有文字重排字段，补齐默认值（默认关闭，行为与旧版一致）
+  c.reflowEnabled       = !!c.reflowEnabled;
+  c.reflowKeepFigures   = c.reflowKeepFigures===undefined ? true : !!c.reflowKeepFigures;
+  c.reflowSourceColumns = c.reflowSourceColumns===undefined ? 0 : parseInt(c.reflowSourceColumns)||0;
+  c.reflowTargetColumns = (c.reflowTargetColumns===2) ? 2 : 1;
+  c.reflowMode          = c.reflowMode==='fit' ? 'fit' : 'paginate';
+  c.reflowBreakMode     = ['word','char'].includes(c.reflowBreakMode) ? c.reflowBreakMode : 'auto';
+  c.reflowScale         = parseFloat(c.reflowScale) || 1.0;
+  c.reflowMarginX       = c.reflowMarginX===undefined ? 72 : parseFloat(c.reflowMarginX)||0;
+  c.reflowMarginY       = c.reflowMarginY===undefined ? 84 : parseFloat(c.reflowMarginY)||0;
+  c.reflowLineGap       = c.reflowLineGap===undefined ? 10 : parseFloat(c.reflowLineGap)||0;
+  c.reflowWordGap       = c.reflowWordGap===undefined ? 8 : parseFloat(c.reflowWordGap)||0;
+  c.reflowColumnGap     = c.reflowColumnGap===undefined ? 36 : parseFloat(c.reflowColumnGap)||0;
+  c.reflowMinLineHeight = c.reflowMinLineHeight===undefined ? 8 : parseFloat(c.reflowMinLineHeight)||8;
+  c.reflowThreshold     = c.reflowThreshold===undefined ? 180 : parseFloat(c.reflowThreshold)||180;
+  c.reflowMaxPages      = c.reflowMaxPages===undefined ? 20 : (parseInt(c.reflowMaxPages)||20);
   $('cfgjson').value = JSON.stringify(c,null,2);
   syncGroups();
 }
@@ -895,7 +979,7 @@ function renderFlow(){
 }
 const FLOW_STATE_SRC = {gamma:'st-gamma', levels:'st-levels', binarize:'st-bin',
   despeckle:'st-despeckle', bold:'st-bold', deskew:'st-deskew', autoCrop:'st-crop',
-  manualCrop:'st-manual', fit:'st-fit', encode:'st-enc'};
+  manualCrop:'st-manual', reflow:'st-reflow', fit:'st-fit', encode:'st-enc'};
 function updateFlowStates(){
   ORDER.forEach((id,i)=>{
     const card=document.querySelector('#flowList .flow-node[data-id="'+id+'"]');
@@ -943,7 +1027,7 @@ function updateDeskewHint(){
 }
 function syncGroups(){
   const map = {levelsEnabled:'g-levels',binarize:'g-bin',boldEnabled:'g-bold',
-    cropEnabled:'g-crop',manualCropEnabled:'g-manual',fitEnabled:'g-fit',
+    cropEnabled:'g-crop',manualCropEnabled:'g-manual',reflowEnabled:'g-reflow',fitEnabled:'g-fit',
     coverPassthrough:'g-cover',deskewEnabled:'g-deskew'};
   Object.entries(map).forEach(([k,g]) => $(g).classList.toggle('off', !$(k).checked));
   const split = $('manualCropPageMode').value === 'oddEven';
@@ -987,6 +1071,12 @@ function readState(){
     cropOn: $('cropEnabled').checked,
     manualOn: $('manualCropEnabled').checked,
     manualSplit: $('manualCropPageMode').value==='oddEven',
+    reflowOn: $('reflowEnabled').checked,
+    reflowMode: $('reflowMode').value,
+    reflowBreak: $('reflowBreakMode').value,
+    reflowTargetCols: n($('reflowTargetColumns').value),
+    reflowKeepFig: $('reflowKeepFigures').checked,
+    reflowScale: n($('reflowScale').value),
     fitOn: $('fitEnabled').checked,
     tw: n($('targetW').value), th: n($('targetH').value),
     q: n($('jpegQuality').value),
@@ -1010,7 +1100,7 @@ function computeAvailability(s){
   // 0 封面直通：关时没有直通页；页面适配也关时「保持原始尺寸」不产生差别
   set('coverPageCount', s.coverOn, '「首页封面不处理」未启用，没有封面直通页');
   set('coverKeepOriginalSize', s.coverOn && s.fitOn,
-      s.coverOn ? '第 9 步页面适配未启用，封面本来就不会缩放，此开关不产生差别'
+      s.coverOn ? '第 10 步页面适配未启用，封面本来就不会缩放，此开关不产生差别'
                 : '仅在启用「首页封面不处理」时有意义');
 
   // 1 伽马：无开关，γ=1 只是不改变像素，滑块必须保持可调
@@ -1063,10 +1153,20 @@ function computeAvailability(s){
   });
   set('btnMirror', s.manualOn, '手动切边未启用，镜像出的边距不参与运算');
 
-  // 9 页面适配
+  // 9 文字重排：整体关时所有参数禁用；缩放仅分页模式、栏间距仅双栏、插图保留仅重排时生效
+  set(['reflowMode','reflowSourceColumns','reflowTargetColumns','reflowBreakMode',
+       'reflowMarginX','reflowMarginY','reflowLineGap','reflowWordGap',
+       'reflowMinLineHeight','reflowThreshold','reflowMaxPages','reflowKeepFigures'],
+      s.reflowOn, '「启用文字重排」关闭，全部重排参数不参与运算');
+  set(pair('reflowScale'), s.reflowOn && s.reflowMode==='paginate',
+      s.reflowOn ? '「整页缩放」模式自动计算缩放，手动缩放系数不参与运算' : '「启用文字重排」关闭');
+  set('reflowColumnGap', s.reflowOn && s.reflowTargetCols===2,
+      s.reflowOn ? '输出为单栏，栏间距不参与运算' : '「启用文字重排」关闭');
+
+  // 10 页面适配
   set(['targetW','targetH','chip10','chip103'], s.fitOn, '未启用缩放，目标宽/高不参与运算');
 
-  // 10 输出编码：无开关，质量与输出 DPI 始终参与运算
+  // 11 输出编码：无开关，质量与输出 DPI 始终参与运算
   return r;
 }
 /* AVAIL-END */
@@ -1127,6 +1227,10 @@ function updateStates(s){
   else setState('st-crop', s.cropOn ? '生效中' : '已关闭', s.cropOn ? 'on' : 'off');
   if(s.coverPage) setState('st-manual','本页跳过','skip');
   else setState('st-manual', s.manualOn ? '生效中' : '已关闭', s.manualOn ? 'on' : 'off');
+  if(s.coverPage) setState('st-reflow','本页跳过','skip');
+  else if(!s.reflowOn) setState('st-reflow','已关闭','off');
+  else setState('st-reflow', (s.reflowMode==='fit'?'整页缩放':'自动分页')+' · '+
+    (s.reflowTargetCols===2?'双栏':'单栏'),'on');
   if(!s.fitOn) setState('st-fit','已关闭','off');
   else if(s.coverPage && s.keepSize) setState('st-fit','本页跳过 · 封面保尺寸','skip');
   else setState('st-fit','生效 · '+s.tw+'×'+s.th,'on');
@@ -1188,7 +1292,7 @@ function updateHints(){
       ? '【本页跳过】当前是封面直通页，1~8 步全部不执行；本开关仍作用于其它页，参数保持可调。'
       : !binOn
         ? '【生效 · 灰度模式】在 256 级灰度图上膨胀，笔画变粗但边缘发灰，建议配合第 3 步二值化。半径越大越粗，也会放大第 4 步去噪后残留的噪点。'
-        : '【生效 · 二值模式】在纯黑白图上膨胀，效果最干净。半径越大笔画越粗；会扩大内容包围盒并直接影响第 7 步自动切边，第 9 步缩放插值还会重新引入灰边。';
+        : '【生效 · 二值模式】在纯黑白图上膨胀，效果最干净。半径越大笔画越粗；会扩大内容包围盒并直接影响第 7 步自动切边，第 9 步重排/第 10 步缩放插值还会重新引入灰边。';
 
   const cropOn=s.cropOn, manualOn=s.manualOn;
   $('hintCrop').textContent = !cropOn
@@ -1207,6 +1311,16 @@ function updateHints(){
   if(manualOn && !s.coverPage) $('hintManual').textContent +=
     ' 当前使用'+(s.manualSplit?'「奇偶页分别设置」':'「所有页统一」')+'分组，另一组已禁用但其值仍影响其它页。';
 
+  $('hintReflow').textContent = !s.reflowOn
+    ? '【已关闭】全部重排参数已禁用，页面保持切边后的整版图像；开启后按投影分行、断词换行重排，一页可拆成多页。'
+    : s.coverPage
+      ? '【本页跳过】封面直通页不做文字重排；参数仍作用于其它页。'
+      : s.reflowMode==='fit'
+        ? '【整页缩放】把所有文字/插图压到一页，手动缩放系数已禁用，由内容高度自动求比例；栏数/边距/间距仍生效。'
+        : '【自动分页】按目标页宽重新断行排版，写满一页自动换下一页；最多 '+Math.round(n($('reflowMaxPages').value))+' 页/源页，超出部分截断。';
+  if(s.reflowOn && s.reflowBreak==='word') $('hintReflow').textContent +=
+    ' 按词断行（依赖空白间隙），西文/带空格文本效果更好；中文建议用「自动」。';
+
   $('hintFit').textContent = !s.fitOn
     ? '【已关闭】宽/高与尺寸快捷按钮已禁用，页面保持流程卡片中前一个节点输出的像素尺寸。'
     : (s.coverPage && s.keepSize
@@ -1223,14 +1337,14 @@ function updateHints(){
     : '【推荐 0】使用扫描页原生分辨率且命中缓存，调参预览更快。';
 
   if(!coverOn){
-    $('hintCover').textContent = '【已关闭】全部页面都走 1~9 步管线；「前 N 页」与「封面保持原始尺寸」已禁用。彩色/深色封面若被二值化压黑，请开启本开关。';
+    $('hintCover').textContent = '【已关闭】全部页面都走 1~10 步管线；「前 N 页」与「封面保持原始尺寸」已禁用。彩色/深色封面若被二值化压黑，请开启本开关。';
   }else if(s.coverPage){
     const tail = s.keepSize ? '，且不缩放'
-      : (s.fitOn ? '，仅等比适配到第 9 步画布' : '，第 9 步未启用故保持原始尺寸');
+      : (s.fitOn ? '，仅等比适配到第 10 步画布' : '，第 10 步未启用故保持原始尺寸');
     const extra = s.dkCover ? '（第 6 步彩色纠偏除外）' : '';
-    $('hintCover').textContent = '【当前页直通】第 '+(PAGE+1)+' 页 1~8 步全部跳过'+extra+'、保留原始彩色'+tail+'；左侧 1~8 步参数只影响其它页，故保持可调。';
+    $('hintCover').textContent = '【当前页直通】第 '+(PAGE+1)+' 页 1~9 步全部跳过'+extra+'、保留原始彩色'+tail+'；左侧 1~9 步参数只影响其它页，故保持可调。';
   }else{
-    $('hintCover').textContent = '【已启用】第 1~'+coverN+' 页直通；当前预览第 '+(PAGE+1)+' 页仍走完整 1~9 步管线。'+(s.fitOn?'':'「封面保持原始尺寸」在页面适配关闭时无差别，已禁用。');
+    $('hintCover').textContent = '【已启用】第 1~'+coverN+' 页直通；当前预览第 '+(PAGE+1)+' 页仍走完整 1~10 步管线（含文字重排）。'+(s.fitOn?'':'「封面保持原始尺寸」在页面适配关闭时无差别，已禁用。');
   }
   $('hintCover').className = (coverOn && s.coverPage) ? 'hint' : 'hint info';
 }
@@ -1368,8 +1482,8 @@ $('btnOpen').onclick=async ()=>{
 $('pathInput').addEventListener('keydown',e=>{ if(e.key==='Enter') $('btnOpen').click(); });
 
 // ---- 实时预览 ----
-async function fetchImg(mode){
-  const r=await api('/api/preview',{page:PAGE,mode,config:cfgFromUI()});
+async function fetchImg(mode, sub){
+  const r=await api('/api/preview',{page:PAGE,sub:sub||0,mode,config:cfgFromUI()});
   const blob=await r.blob();
   return {url:URL.createObjectURL(blob),w:+r.headers.get('X-Page-W'),h:+r.headers.get('X-Page-H'),
     deskew:{
@@ -1378,6 +1492,12 @@ async function fetchImg(mode){
       detected:   parseFloat(r.headers.get('X-Deskew-Detected'))||0,
       confidence: parseFloat(r.headers.get('X-Deskew-Confidence'))||0,
       samples:    parseInt(r.headers.get('X-Deskew-Samples'))||0
+    },
+    reflow:{
+      pages:   parseInt(r.headers.get('X-Reflow-Pages'))||1,
+      applied: r.headers.get('X-Reflow-Applied')==='true',
+      scale:   parseFloat(r.headers.get('X-Reflow-Scale'))||0,
+      cols:    parseInt(r.headers.get('X-Reflow-Source-Columns'))||0
     }};
 }
 let lastUrls=[];
@@ -1390,13 +1510,16 @@ async function refresh(){
     // 处理结果始终取回：右栏「输出尺寸」必须显示输出页尺寸，
     // 即使在「原始扫描」视图下也不能把原始页尺寸当成输出尺寸。
     const needBefore = VIEW!=='after';
-    const jobs=[fetchImg('processed')];
-    if(needBefore) jobs.push(fetchImg('original'));
+    const jobs=[fetchImg('processed',SUBPAGE)];
+    if(needBefore) jobs.push(fetchImg('original',SUBPAGE));
     const res=await Promise.all(jobs);
     if(seq!==reqSeq) return;
     const after=res[0], before=needBefore?res[res.length-1]:null;
     const base=(VIEW==='before'&&before)?before:after;
     LAST_DESKEW = after.deskew;
+    LAST_REFLOW = after.reflow;
+    SUBTOTAL = Math.max(1, after.reflow.pages);
+    if(SUBPAGE>=SUBTOTAL) SUBPAGE=0;
     naturalW=base.w; naturalH=base.h;
     outW=after.w; outH=after.h;
     lastUrls.forEach(u=>URL.revokeObjectURL(u)); lastUrls=[];
@@ -1408,8 +1531,10 @@ async function refresh(){
     $('stSize').textContent=outW+' × '+outH;
     $('sizeLabel').textContent=naturalW+' × '+naturalH+' px';
     $('stPage').textContent=(PAGE+1)+' / '+TOTAL;
+    updateSubPager();
     updateCropHint();
     updateDeskewHint();
+    updateReflowHint();
     updateHints();
   }catch(err){
     if(seq===reqSeq){ $('exportMsg').textContent='预览失败: '+err.message; }
@@ -1457,8 +1582,28 @@ function moveSplit(e){
   SPLIT=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width));
   applyView();
 }
+// 文字重排子页导航
+function updateSubPager(){
+  const multi = SUBTOTAL>1 && LAST_REFLOW && LAST_REFLOW.applied;
+  $('subPager').style.display   = multi ? 'flex' : 'none';
+  $('subPagerSep').style.display= multi ? 'block' : 'none';
+  $('subLabel').textContent = (SUBPAGE+1)+' / '+SUBTOTAL;
+  $('btnSubPrev').disabled = SUBPAGE<=0;
+  $('btnSubNext').disabled = SUBPAGE>=SUBTOTAL-1;
+}
+function updateReflowHint(){
+  const el=$('reflowHint'); if(!el) return;
+  if(!OPENED || !LAST_REFLOW){ el.textContent='加载 PDF 并开启重排后显示实际页数'; return; }
+  if(!LAST_REFLOW.applied){ el.textContent='当前页未触发重排（关闭中，或无可识别文字行）'; return; }
+  el.textContent='本源页实际排成 '+SUBTOTAL+' 页 · 源栏数 '+(LAST_REFLOW.cols||'自动')+
+    ' · 缩放 '+LAST_REFLOW.scale.toFixed(2)+'×'+(SUBTOTAL>1?'（用「重排页 ‹ ›」逐页查看）':'');
+}
+function gotoSub(s){ if(!OPENED)return; SUBPAGE=Math.max(0,Math.min(SUBTOTAL-1,s)); refresh(); }
+$('btnSubPrev').onclick=()=>gotoSub(SUBPAGE-1);
+$('btnSubNext').onclick=()=>gotoSub(SUBPAGE+1);
+
 // 翻页
-function goto(p){ if(!OPENED)return; PAGE=Math.max(0,Math.min(TOTAL-1,p)); $('pageNum').value=PAGE+1; refresh(); }
+function goto(p){ if(!OPENED)return; PAGE=Math.max(0,Math.min(TOTAL-1,p)); SUBPAGE=0; $('pageNum').value=PAGE+1; refresh(); }
 $('btnPrev').onclick=()=>goto(PAGE-1);
 $('btnNext').onclick=()=>goto(PAGE+1);
 $('pageNum').onchange=()=>goto(parseInt($('pageNum').value||'1')-1);
@@ -1637,7 +1782,7 @@ $('btnDownload').onclick=()=>{ if(jobId) location.href='/api/export/download?id=
 $('btnVerify').onclick=async ()=>{
   const box=$('verifyResult'); box.className=''; box.innerHTML='<span class="spin"></span> 校验中…';
   try{
-    const r=await api('/api/verify',{page:PAGE,config:cfgFromUI()}); const j=await r.json();
+    const r=await api('/api/verify',{page:PAGE,sub:SUBPAGE,config:cfgFromUI()}); const j=await r.json();
     box.className='verify-result '+(j.identical?'ok':'bad');
     box.innerHTML='<b>'+(j.identical?'✓ 完全一致':'✗ 存在差异')+'</b><br>'+j.detail;
   }catch(err){ box.className='verify-result bad'; box.textContent='校验失败: '+err.message; }

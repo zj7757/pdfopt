@@ -37,13 +37,13 @@ func TestNormalizePipeline(t *testing.T) {
 		{"旧配置缺省", nil, full},
 		{"未知与重复项剔除", []string{NodeBinarize, "typo", NodeBinarize, NodeGamma},
 			[]string{NodeBinarize, NodeGamma, NodeLevels, NodeDespeckle, NodeBold,
-				NodeDeskew, NodeAutoCrop, NodeManualCrop, NodeFit, NodeEncode}},
+				NodeDeskew, NodeAutoCrop, NodeManualCrop, NodeReflow, NodeFit, NodeEncode}},
 		{"缺失节点按默认顺序补齐", []string{NodeFit, NodeGamma},
 			[]string{NodeFit, NodeGamma, NodeLevels, NodeBinarize, NodeDespeckle,
-				NodeBold, NodeDeskew, NodeAutoCrop, NodeManualCrop, NodeEncode}},
+				NodeBold, NodeDeskew, NodeAutoCrop, NodeManualCrop, NodeReflow, NodeEncode}},
 		{"encode 强制末尾", []string{NodeEncode, NodeLevels, NodeGamma},
 			[]string{NodeLevels, NodeGamma, NodeBinarize, NodeDespeckle, NodeBold,
-				NodeDeskew, NodeAutoCrop, NodeManualCrop, NodeFit, NodeEncode}},
+				NodeDeskew, NodeAutoCrop, NodeManualCrop, NodeReflow, NodeFit, NodeEncode}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

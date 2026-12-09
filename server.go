@@ -52,9 +52,10 @@ type ExportJob struct {
 	Total    int    `json:"total"`
 	Done     int    `json:"done"`
 	Message  string `json:"message"`
-	Output   string `json:"output"`
-	Started  int64  `json:"started"`
-	Finished int64  `json:"finished"`
+	Output      string `json:"output"`
+	OutputPages int    `json:"outputPages"`
+	Started     int64  `json:"started"`
+	Finished    int64  `json:"finished"`
 }
 
 func NewApp() *App {
@@ -182,6 +183,7 @@ type openReq struct {
 }
 type previewReq struct {
 	Page   int    `json:"page"`
+	Sub    int    `json:"sub"`  // 文字重排产生的第几张输出页（0-based）
 	Mode   string `json:"mode"` // processed | original
 	Config Config `json:"config"`
 }
@@ -362,7 +364,20 @@ func (a *App) routes() http.Handler {
 			// 原始扫描：保留彩色，不做增强、裁切或缩放，供前后对比
 			res = PageResult{Color: toRGBA(src)}
 		} else {
-			res = Render(&cfg, src, q.Page)
+			pages := RenderPages(&cfg, src, q.Page)
+			if len(pages) == 0 {
+				writeErr(w, 500, "渲染结果为空")
+				return
+			}
+			sub := q.Sub
+			if sub < 0 || sub >= len(pages) {
+				sub = 0
+			}
+			res = pages[sub]
+			w.Header().Set("X-Reflow-Pages", strconv.Itoa(len(pages)))
+			w.Header().Set("X-Reflow-Applied", strconv.FormatBool(res.Reflow.Applied))
+			w.Header().Set("X-Reflow-Scale", strconv.FormatFloat(res.Reflow.Scale, 'f', 3, 64))
+			w.Header().Set("X-Reflow-Source-Columns", strconv.Itoa(res.Reflow.SourceColumns))
 		}
 		enc, err := EncodePage(res, cfg.JPEGQuality)
 		if err != nil {
@@ -485,7 +500,7 @@ func (a *App) routes() http.Handler {
 			writeErr(w, 400, err.Error())
 			return
 		}
-		same, detail, err := verifyConsistency(src, &cfg, q.Page)
+		same, detail, err := verifyConsistencyAt(src, &cfg, q.Page, q.Sub)
 		if err != nil {
 			writeErr(w, 500, err.Error())
 			return
@@ -651,6 +666,7 @@ func (a *App) runExport(job *ExportJob, srcPath, out string, cfg *Config) {
 		return
 	}
 	start := time.Now()
+	rendered := 0
 	for i := 0; i < n; i++ {
 		var img *image.RGBA
 		if cfg.DPI > 0 {
@@ -663,15 +679,19 @@ func (a *App) runExport(job *ExportJob, srcPath, out string, cfg *Config) {
 			set("error", fmt.Sprintf("第 %d 页渲染失败: %v", i+1, err), i)
 			return
 		}
-		res := Render(cfg, img, i)
-		if err = w.AddPage(res); err != nil {
-			w.f.Close()
-			set("error", fmt.Sprintf("第 %d 页写入失败: %v", i+1, err), i)
-			return
+		pages := RenderPages(cfg, img, i)
+		for _, res := range pages {
+			if err = w.AddPage(res); err != nil {
+				w.f.Close()
+				set("error", fmt.Sprintf("第 %d 页写入失败: %v", i+1, err), i)
+				return
+			}
+			rendered++
 		}
 		if i%5 == 0 || i == n-1 {
 			elapsed := time.Since(start).Seconds()
-			msg := fmt.Sprintf("已处理 %d/%d 页（%.0f 页/秒）", i+1, n, float64(i+1)/elapsed)
+			msg := fmt.Sprintf("已处理 %d/%d 源页，已写出 %d 页（%.0f 页/秒）",
+				i+1, n, rendered, float64(i+1)/elapsed)
 			set("running", msg, i+1)
 		}
 	}
@@ -684,9 +704,12 @@ func (a *App) runExport(job *ExportJob, srcPath, out string, cfg *Config) {
 	if fi != nil {
 		size = fmt.Sprintf("%.1f MB", float64(fi.Size())/1024/1024)
 	}
+	_, outputPages := w.Progress()
 	job.mu.Lock()
 	job.Output = out
+	job.OutputPages = outputPages
 	job.mu.Unlock()
-	set("done", fmt.Sprintf("完成：%d 页，%s，耗时 %.1fs", n, size, time.Since(start).Seconds()), n)
+	set("done", fmt.Sprintf("完成：%d 源页 → %d 输出页，%s，耗时 %.1fs",
+		n, outputPages, size, time.Since(start).Seconds()), n)
 	log.Printf("导出完成: %s (%s)", out, size)
 }

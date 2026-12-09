@@ -16,6 +16,10 @@ type PageResult struct {
 	// Deskew 是本页纠偏的真实执行结果，只用于响应头 / 一致性自检 / 日志展示，
 	// 不参与编码。由 Render 与像素一起返回，避免界面显示的角度另算一套。
 	Deskew DeskewInfo
+
+	// Reflow 是本页文字重排的真实执行结果（页数 / 缩放 / 栏数）。
+	// 一页源页可能对应多个输出页，RenderPages 返回全部页面，Render 返回第一页。
+	Reflow ReflowInfo
 }
 
 func (r PageResult) IsColor() bool { return r.Color != nil }
@@ -44,10 +48,56 @@ type nodeRun struct {
 	Gray   *image.Gray
 	Color  *image.RGBA
 	Deskew DeskewInfo
+	Reflow ReflowInfo
+	// Extra 是文字重排产生的额外输出页；Gray 始终是第 1 页。
+	Extra []*image.Gray
 }
 
 func (r nodeRun) pageResult() PageResult {
-	return PageResult{Gray: r.Gray, Color: r.Color, Deskew: r.Deskew}
+	return PageResult{Gray: r.Gray, Color: r.Color, Deskew: r.Deskew, Reflow: r.Reflow}
+}
+
+func (r nodeRun) pageResults() []PageResult {
+	if r.Color != nil {
+		return []PageResult{{Color: r.Color, Deskew: r.Deskew, Reflow: r.Reflow}}
+	}
+	all := r.allPages()
+	out := make([]PageResult, 0, len(all))
+	for i, g := range all {
+		info := r.Reflow
+		if i > 0 {
+			info.Applied = true
+		}
+		out = append(out, PageResult{Gray: g, Deskew: r.Deskew, Reflow: info})
+	}
+	return out
+}
+
+// allPages 返回当前所有灰度页的新切片，避免 mapPages 改动原切片底层数组。
+func (r nodeRun) allPages() []*image.Gray {
+	if r.Gray == nil {
+		return nil
+	}
+	out := make([]*image.Gray, 0, 1+len(r.Extra))
+	out = append(out, r.Gray)
+	out = append(out, r.Extra...)
+	return out
+}
+
+func (r *nodeRun) setPages(pages []*image.Gray) {
+	if len(pages) == 0 {
+		return
+	}
+	r.Gray, r.Extra = pages[0], append([]*image.Gray(nil), pages[1:]...)
+}
+
+// mapPages 对当前所有输出页施加同一个像素节点，保证重排产生的多页与首页一致。
+func (r *nodeRun) mapPages(fn func(*image.Gray) *image.Gray) {
+	pages := r.allPages()
+	for i, p := range pages {
+		pages[i] = fn(p)
+	}
+	r.setPages(pages)
 }
 
 // Render 是全局唯一的页面处理入口。
@@ -55,10 +105,21 @@ func (r nodeRun) pageResult() PageResult {
 // 同一个 0-based 页索引；否则封面直通/奇偶页切边会出现预览与导出走不同分支。
 // 函数不读写任何全局状态，不依赖时间或随机数，结果完全确定。
 func Render(cfg *Config, src image.Image, pageIndex int) PageResult {
-	if cfg.isCoverPage(pageIndex) {
-		return runCoverNodes(cfg, src, pageIndex, "").pageResult()
+	pages := RenderPages(cfg, src, pageIndex)
+	if len(pages) == 0 {
+		return PageResult{}
 	}
-	return runGrayNodes(cfg, src, pageIndex, "").pageResult()
+	return pages[0]
+}
+
+// RenderPages 是支持文字重排多页输出后的完整入口。
+// 未开启重排时永远只返回 1 页，与旧版 Render 完全一致；
+// 开启后一个源页可返回多页，顺序与导出 PDF 中的页面顺序相同。
+func RenderPages(cfg *Config, src image.Image, pageIndex int) []PageResult {
+	if cfg.isCoverPage(pageIndex) {
+		return []PageResult{runCoverNodes(cfg, src, pageIndex, "").pageResult()}
+	}
+	return runGrayNodes(cfg, src, pageIndex, "").pageResults()
 }
 
 // toRGBA 把任意 image.Image 转为紧凑的 *image.RGBA（Stride == 4*宽度），alpha 一律 255。
@@ -89,9 +150,17 @@ func Process(cfg *Config, src image.Image, pageIndex int) *image.Gray {
 // pageIndex 是 0-based 页索引，用于纠偏角度与手动切边区分奇偶页
 // （PDF 第 1 页 = index 0 = 奇数页）。
 func runGrayNodes(cfg *Config, src image.Image, pageIndex int, stopBefore string) nodeRun {
-	g := toGray(src)
-	run := nodeRun{Gray: g}
-	for _, id := range cfg.pipelineOrder() {
+	run := nodeRun{Gray: toGray(src)}
+	return runGrayNodesFrom(cfg, pageIndex, stopBefore, 0, run)
+}
+
+// runGrayNodesFrom 按 Pipeline 顺序执行像素/几何节点。
+// 每个节点都通过 mapPages 作用于当前所有页面，因此文字重排产生的多页
+// 与首页走完全相同的后续节点；stopBefore 仍可用于取真实中间图像。
+func runGrayNodesFrom(cfg *Config, pageIndex int, stopBefore string, startIdx int, run nodeRun) nodeRun {
+	order := cfg.pipelineOrder()
+	for idx := startIdx; idx < len(order); idx++ {
+		id := order[idx]
 		if id == NodeEncode { // 编码不是像素节点，永远最后
 			break
 		}
@@ -100,42 +169,68 @@ func runGrayNodes(cfg *Config, src image.Image, pageIndex int, stopBefore string
 		}
 		switch id {
 		case NodeGamma:
-			g = applyGamma(g, cfg.Gamma)
+			run.mapPages(func(g *image.Gray) *image.Gray { return applyGamma(g, cfg.Gamma) })
 		case NodeLevels:
-			g = applyLevels(g, cfg)
+			run.mapPages(func(g *image.Gray) *image.Gray { return applyLevels(g, cfg) })
 		case NodeBinarize:
 			if cfg.Binarize {
-				g = applyBinarize(g, cfg)
+				run.mapPages(func(g *image.Gray) *image.Gray { return applyBinarize(g, cfg) })
 			}
 		case NodeDespeckle:
 			if cfg.Despeckle > 0 {
-				g = applyDespeckle(g, cfg.Despeckle)
+				run.mapPages(func(g *image.Gray) *image.Gray { return applyDespeckle(g, cfg.Despeckle) })
 			}
 		case NodeBold:
 			if cfg.BoldEnabled && cfg.BoldRadius > 0 {
-				g = applyBold(g, cfg.BoldRadius)
+				run.mapPages(func(g *image.Gray) *image.Gray { return applyBold(g, cfg.BoldRadius) })
 			}
 		case NodeDeskew:
-			angle, info := cfg.resolveDeskew(g, pageIndex)
+			angle, info := cfg.resolveDeskew(run.Gray, pageIndex)
 			run.Deskew = info
 			if info.Applied {
 				// 二值化模式下对插值灰边重二值化，保证墨水屏上仍是纯黑白
-				g = rotateGray(g, angle, cfg.DeskewKeepSize, cfg.Binarize)
+				run.mapPages(func(g *image.Gray) *image.Gray {
+					return rotateGray(g, angle, cfg.DeskewKeepSize, cfg.Binarize)
+				})
 			}
 		case NodeAutoCrop:
 			if cfg.CropEnabled {
-				g = autoCrop(g, cfg.CropThreshold, cfg.CropPadding, cfg.CropMinPixels)
+				run.mapPages(func(g *image.Gray) *image.Gray {
+					return autoCrop(g, cfg.CropThreshold, cfg.CropPadding, cfg.CropMinPixels)
+				})
 			}
 		case NodeManualCrop:
 			if cfg.ManualCropEnabled {
-				g = manualCrop(g, cfg.marginsForPage(pageIndex), cfg.ManualCropUnit)
+				run.mapPages(func(g *image.Gray) *image.Gray {
+					return manualCrop(g, cfg.marginsForPage(pageIndex), cfg.ManualCropUnit)
+				})
+			}
+		case NodeReflow:
+			if cfg.ReflowEnabled {
+				var out []*image.Gray
+				var info ReflowInfo
+				for _, p := range run.allPages() {
+					pages, inf := reflowGray(p, cfg)
+					if len(pages) == 0 {
+						continue
+					}
+					if info.Pages == 0 {
+						info = inf
+					}
+					out = append(out, pages...)
+				}
+				if len(out) > 0 {
+					run.setPages(out)
+					info.Applied = true
+					info.Pages = len(out)
+					run.Reflow = info
+				}
 			}
 		case NodeFit:
 			if cfg.FitEnabled && cfg.TargetW > 0 && cfg.TargetH > 0 {
-				g = fitCanvas(g, cfg.TargetW, cfg.TargetH)
+				run.mapPages(func(g *image.Gray) *image.Gray { return fitCanvas(g, cfg.TargetW, cfg.TargetH) })
 			}
 		}
-		run.Gray = g
 	}
 	return run
 }

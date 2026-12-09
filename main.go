@@ -213,6 +213,7 @@ func runCLI(in, out, cfgPath, presetName string, dpi float64, limit int) error {
 		return err
 	}
 	start := time.Now()
+	rendered := 0
 	for i := 0; i < n; i++ {
 		// 与 Web 导出完全相同的渲染 + 处理路径
 		var (
@@ -227,20 +228,23 @@ func runCLI(in, out, cfgPath, presetName string, dpi float64, limit int) error {
 		if e != nil {
 			return fmt.Errorf("第 %d 页渲染失败: %w", i+1, e)
 		}
-		res := Render(&cfg, src, i)
-		if e := w.AddPage(res); e != nil {
-			return fmt.Errorf("第 %d 页写入失败: %w", i+1, e)
+		for _, res := range RenderPages(&cfg, src, i) {
+			if e := w.AddPage(res); e != nil {
+				return fmt.Errorf("第 %d 页写入失败: %w", i+1, e)
+			}
+			rendered++
 		}
 		if (i+1)%100 == 0 || i+1 == n {
-			fmt.Printf("  已处理 %d/%d 页\n", i+1, n)
+			fmt.Printf("  已处理 %d/%d 源页（已写出 %d 页）\n", i+1, n, rendered)
 		}
 	}
 	if err := w.Close("pdfopt optimized"); err != nil {
 		return err
 	}
+	_, outputPages := w.Progress()
 	fi, _ := os.Stat(out)
-	fmt.Printf("\n完成: %s (%d 页, %.1f MB, %.1fs, %s)\n",
-		out, n, float64(fi.Size())/1024/1024, time.Since(start).Seconds(),
+	fmt.Printf("\n完成: %s (%d 源页 → %d 输出页, %.1f MB, %.1fs, %s)\n",
+		out, n, outputPages, float64(fi.Size())/1024/1024, time.Since(start).Seconds(),
 		runtime.GOOS)
 	return nil
 }

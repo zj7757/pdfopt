@@ -21,7 +21,20 @@ import (
 // 这验证的是"预览/Process 输出"与"PDF 里真正存下的内容"是否完全一致，
 // 而不是简单地比较两段内存（后者说明不了导出文件是否正确）。
 func verifyConsistency(src image.Image, cfg *Config, page int) (bool, string, error) {
-	res := Render(cfg, src, page)
+	return verifyConsistencyAt(src, cfg, page, 0)
+}
+
+// verifyConsistencyAt 校验指定源页的第 sub 个重排输出页。
+// sub=0 与旧版行为完全一致；重排多页时预览选哪一页，就校验哪一页。
+func verifyConsistencyAt(src image.Image, cfg *Config, page, sub int) (bool, string, error) {
+	pages := RenderPages(cfg, src, page)
+	if len(pages) == 0 {
+		return false, "", fmt.Errorf("渲染结果为空")
+	}
+	if sub < 0 || sub >= len(pages) {
+		sub = 0
+	}
+	res := pages[sub]
 	w, h := res.Width(), res.Height()
 
 	tmpDir, err := os.MkdirTemp("", "pdfopt-verify-*")
@@ -95,6 +108,10 @@ func verifyConsistency(src image.Image, cfg *Config, page int) (bool, string, er
 	}
 	detail := fmt.Sprintf("%s 页面 %d×%d；PDF 内嵌 %d 字节（%s / %s），解出 %d 字节样本；预期 %d 字节",
 		kind, w, h, len(decoded), filter, colorSpace, len(pixels), len(expected))
+	if res.Reflow.Applied {
+		detail += fmt.Sprintf("；第9步重排 %d 页中的第 %d 页（缩放 %.2f）",
+			res.Reflow.Pages, sub+1, res.Reflow.Scale)
+	}
 	if res.Deskew.Applied {
 		detail += fmt.Sprintf("；第6步纠偏 %+.3f°（检测 %+.3f°，手动 %+.3f°，采样 %d 点）",
 			res.Deskew.Angle, res.Deskew.Detected, res.Deskew.Manual, res.Deskew.Samples)

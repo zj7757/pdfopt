@@ -17,8 +17,8 @@ type CropMargins struct {
 //
 //	[封面直通：保留彩色原图，仅允许纠偏与页面适配两个节点]
 //	1 伽马 -> 2 色阶/加黑 -> 3 二值化 -> 4 去噪 -> 5 加粗
-//	-> 6 页面纠偏 -> 7 自动切边 -> 8 手动切边（可区分奇偶页） -> 9 页面适配
-//	-> 10 输出编码（固定末尾）
+//	-> 6 页面纠偏 -> 7 自动切边 -> 8 手动切边（可区分奇偶页）
+//	-> 9 文字重排（默认关闭） -> 10 页面适配 -> 11 输出编码（固定末尾）
 //
 // 默认把纠偏放在所有裁切之前：旋转会引入白角，先转正再由切边节点统一去掉。
 // 界面可拖动节点调整顺序，预览/导出/CLI/自检都读取同一份 Pipeline。
@@ -32,7 +32,7 @@ type Config struct {
 
 	// 0) 首页封面不处理（直通）：扫描书的封面/扉页往往是彩色或深底，
 	// 二值化会把它压成整块黑。开启后前 CoverPageCount 页跳过 1~8 步，
-	// 保留原始彩色像素，只可选做第 9 步页面适配。
+	// 保留原始彩色像素，只可选做第 10 步页面适配。
 	// 例外：DeskewCover 打开时，封面会额外做一次彩色旋转纠偏。
 	// 直通判定用 0-based 页索引：pageIndex < CoverPageCount。
 	CoverPassthrough      bool `json:"coverPassthrough"`
@@ -100,7 +100,26 @@ type Config struct {
 	ManualCropOdd      CropMargins `json:"manualCropOdd"`      // 奇数页：PDF 第 1、3、5… 页
 	ManualCropEven     CropMargins `json:"manualCropEven"`     // 偶数页：PDF 第 2、4、6… 页
 
-	// 9) 页面适配：等比缩放并居中到目标画布，白底填充
+	// 9) 文字重排（参照 k2pdfopt 的位图级 -wrap / -col / -w / -h 思路）：
+	// 按投影找文字行，再按空白或字符间距断成片段，重新换行排到目标页。
+	// 不依赖 OCR；一页源页可能排成多页输出页。
+	ReflowEnabled       bool   `json:"reflowEnabled"`
+	ReflowSourceColumns int    `json:"reflowSourceColumns"` // 0=自动检测，1/2=强制源栏数（类似 -col）
+	ReflowTargetColumns int    `json:"reflowTargetColumns"` // 输出栏数：1 或 2
+	ReflowMode          string `json:"reflowMode"`          // "paginate" 自动分页 | "fit" 缩放到一页
+	ReflowBreakMode     string `json:"reflowBreakMode"`     // "auto" | "word" | "char"
+	ReflowThreshold     int    `json:"reflowThreshold"`     // 墨迹判定灰度
+	ReflowMarginX       int    `json:"reflowMarginX"`       // 输出页左右边距 px
+	ReflowMarginY       int    `json:"reflowMarginY"`       // 输出页上下边距 px
+	ReflowLineGap       int    `json:"reflowLineGap"`       // 行间距 px（类似 -gy）
+	ReflowWordGap       int    `json:"reflowWordGap"`       // 词/片段间距 px（类似 -gx）
+	ReflowColumnGap     int    `json:"reflowColumnGap"`     // 输出两栏之间的间距 px
+	ReflowMinLineHeight int    `json:"reflowMinLineHeight"` // 小于该高度的行视为噪点
+	ReflowScale         float64 `json:"reflowScale"`        // 分页模式下的缩放系数
+	ReflowMaxPages      int    `json:"reflowMaxPages"`      // 单个源页最多输出页数
+	ReflowKeepFigures   bool   `json:"reflowKeepFigures"`   // 高块作为插图整体缩放，不拆行
+
+	// 10) 页面适配：等比缩放并居中到目标画布，白底填充
 	FitEnabled bool `json:"fitEnabled"`
 	TargetW    int  `json:"targetW"`
 	TargetH    int  `json:"targetH"`
@@ -198,6 +217,21 @@ func DefaultConfig() Config {
 		ManualCropEnabled:     false,
 		ManualCropUnit:        "px",
 		ManualCropPageMode:    "all",
+		ReflowEnabled:         false,
+		ReflowSourceColumns:   0,
+		ReflowTargetColumns:   1,
+		ReflowMode:            "paginate",
+		ReflowBreakMode:       "auto",
+		ReflowThreshold:       180,
+		ReflowMarginX:         72,
+		ReflowMarginY:         84,
+		ReflowLineGap:         10,
+		ReflowWordGap:         8,
+		ReflowColumnGap:       36,
+		ReflowMinLineHeight:   8,
+		ReflowScale:           1.0,
+		ReflowMaxPages:        20,
+		ReflowKeepFigures:     true,
 		FitEnabled:            false,
 		TargetW:               1404,
 		TargetH:               1872,
@@ -267,6 +301,17 @@ func Presets() []Preset {
 	p.DeskewMaxAngle = 6
 	presets = append(presets, Preset{
 		Name: "自动纠偏 + 墨水屏", Desc: "逐页检测倾斜角并旋转校正，再二值化 + 适配 1404×1872", Config: p,
+	})
+
+	// 文字重排：在成品参数上打开第 9 节点，按目标页宽重新断行分页。
+	r := p
+	r.ReflowEnabled = true
+	r.ReflowSourceColumns = 0 // 自动判断单/双栏
+	r.ReflowTargetColumns = 1
+	r.ReflowMode = "paginate"
+	r.ReflowBreakMode = "auto"
+	presets = append(presets, Preset{
+		Name: "文字重排（墨水屏）", Desc: "位图级分行/断词/换行重排，单栏输出；一个源页可拆成多页", Config: r,
 	})
 
 	return presets
@@ -428,11 +473,80 @@ func (c *Config) Normalize() {
 	c.DeskewAngleOdd = clampAngle(c.DeskewAngleOdd)
 	c.DeskewAngleEven = clampAngle(c.DeskewAngleEven)
 
+	// 文字重排：旧配置/旧预设的零值全部收敛为安全默认；ReflowEnabled 仍为 false，
+	// 因此不会影响旧配置的逐像素结果。
+	if c.ReflowSourceColumns < 0 || c.ReflowSourceColumns > 2 {
+		c.ReflowSourceColumns = 0
+	}
+	if c.ReflowTargetColumns != 2 {
+		c.ReflowTargetColumns = 1
+	}
+	if c.ReflowMode != "fit" {
+		c.ReflowMode = "paginate"
+	}
+	switch c.ReflowBreakMode {
+	case "word", "char":
+	default:
+		c.ReflowBreakMode = "auto"
+	}
+	if c.ReflowThreshold < 1 || c.ReflowThreshold > 254 {
+		c.ReflowThreshold = 180
+	}
+	if c.ReflowMarginX < 0 {
+		c.ReflowMarginX = 0
+	}
+	if c.ReflowMarginY < 0 {
+		c.ReflowMarginY = 0
+	}
+	if c.ReflowLineGap < 0 {
+		c.ReflowLineGap = 0
+	}
+	if c.ReflowLineGap > 80 {
+		c.ReflowLineGap = 80
+	}
+	if c.ReflowWordGap < 0 {
+		c.ReflowWordGap = 0
+	}
+	if c.ReflowWordGap > 80 {
+		c.ReflowWordGap = 80
+	}
+	if c.ReflowColumnGap < 0 {
+		c.ReflowColumnGap = 0
+	}
+	if c.ReflowColumnGap > 200 {
+		c.ReflowColumnGap = 200
+	}
+	if c.ReflowMinLineHeight < 2 {
+		c.ReflowMinLineHeight = 2
+	}
+	if c.ReflowMinLineHeight > 80 {
+		c.ReflowMinLineHeight = 80
+	}
+	if c.ReflowScale < 0.4 {
+		c.ReflowScale = 0.4
+	}
+	if c.ReflowScale > 2 {
+		c.ReflowScale = 2
+	}
+	if c.ReflowMaxPages < 1 {
+		c.ReflowMaxPages = 1
+	}
+	if c.ReflowMaxPages > 200 {
+		c.ReflowMaxPages = 200
+	}
+
 	if c.TargetW < 64 {
 		c.TargetW = 64
 	}
 	if c.TargetH < 64 {
 		c.TargetH = 64
+	}
+	// 重排边距按目标画布自适应上限，避免用户填入超大值导致可用宽度为 0。
+	if c.ReflowMarginX > c.TargetW/3 {
+		c.ReflowMarginX = c.TargetW / 3
+	}
+	if c.ReflowMarginY > c.TargetH/3 {
+		c.ReflowMarginY = c.TargetH / 3
 	}
 	if c.OutputDPI < 1 {
 		c.OutputDPI = 200
