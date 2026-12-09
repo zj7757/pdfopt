@@ -86,10 +86,10 @@ func TestReflowPaginatesToMultiplePages(t *testing.T) {
 // ReflowMaxPages 限制单个源页的最大输出页数。
 func TestReflowMaxPagesCap(t *testing.T) {
 	c := reflowTestConfig()
-	c.ReflowMaxPages = 3
+	c.ReflowMaxPages = 2
 	pages := RenderPages(c, image.Image(textPage()), 0)
-	if len(pages) != 3 {
-		t.Fatalf("最多页数限制为 3，实际 %d", len(pages))
+	if len(pages) != 2 {
+		t.Fatalf("最多页数限制为 2，实际 %d", len(pages))
 	}
 	if !pages[0].Reflow.Truncated {
 		t.Fatal("页数被截断但 Truncated 为假")

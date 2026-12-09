@@ -100,26 +100,32 @@ type Config struct {
 	ManualCropOdd      CropMargins `json:"manualCropOdd"`      // 奇数页：PDF 第 1、3、5… 页
 	ManualCropEven     CropMargins `json:"manualCropEven"`     // 偶数页：PDF 第 2、4、6… 页
 
-	// 9) 文字重排（参照 k2pdfopt 的位图级 -wrap / -col / -w / -h 思路）：
-	// 按投影找文字行，再按空白或字符间距断成片段，重新换行排到目标页。
+	// 9) 文字重排（字级位图提取 + 流式排版）：
+	// 逐字从扫描图切出字形位图，按给定字号归一化，按原段落串成字流重新排版。
 	// 不依赖 OCR；一页源页可能排成多页输出页。
-	ReflowEnabled       bool   `json:"reflowEnabled"`
-	ReflowSourceColumns int    `json:"reflowSourceColumns"` // 0=自动检测，1/2=强制源栏数（类似 -col）
-	ReflowTargetColumns int    `json:"reflowTargetColumns"` // 输出栏数：1 或 2
-	ReflowMode          string `json:"reflowMode"`          // "paginate" 自动分页 | "fit" 缩放到一页
-	ReflowBreakMode     string `json:"reflowBreakMode"`     // "auto" | "word" | "char"
-	ReflowThreshold     int    `json:"reflowThreshold"`     // 墨迹判定灰度
-	ReflowMarginX       int    `json:"reflowMarginX"`       // 输出页左右边距 px
-	ReflowMarginY       int    `json:"reflowMarginY"`       // 输出页上下边距 px
-	ReflowLineGap       int    `json:"reflowLineGap"`       // 排版阶段：输出页相邻行的垂直留白 px（类似 -gy）
-	ReflowWordGap       int    `json:"reflowWordGap"`       // 排版阶段：词/片段间距 px（类似 -gx）
-	ReflowColumnGap     int    `json:"reflowColumnGap"`     // 排版阶段：输出两栏之间的间距 px
-	ReflowMinLineHeight int    `json:"reflowMinLineHeight"` // 识别阶段：源页墨带高度小于它的行当作噪点丢弃；与行间距无关
-	ReflowFontSize      int    `json:"reflowFontSize"`      // 输出字号：目标文字高度 px；0=自动（沿用源页字号 × ReflowScale）
-	ReflowIndent        int    `json:"reflowIndent"`        // 段首缩进：每段第一行左侧留白 px；0=不缩进
-	ReflowScale         float64 `json:"reflowScale"`        // 在字号基础上再整体缩放的系数（分页模式）
-	ReflowMaxPages      int    `json:"reflowMaxPages"`      // 单个源页最多输出页数
-	ReflowKeepFigures   bool   `json:"reflowKeepFigures"`   // 高块作为插图整体缩放，不拆行
+	ReflowEnabled       bool    `json:"reflowEnabled"`
+	ReflowSourceColumns int     `json:"reflowSourceColumns"` // 0=自动检测，1/2=强制源栏数
+	ReflowTargetColumns int     `json:"reflowTargetColumns"` // 输出栏数：1 或 2
+	ReflowMode          string  `json:"reflowMode"`          // "paginate" 自动分页 | "fit" 缩放到一页
+	ReflowBreakMode     string  `json:"reflowBreakMode"`     // 已停用：字级提取不再按词/字断行，保留仅为兼容旧配置
+	ReflowThreshold     int     `json:"reflowThreshold"`     // 墨迹判定灰度
+	ReflowMarginX       int     `json:"reflowMarginX"`       // 兼容：左/右边距默认值 px
+	ReflowMarginY       int     `json:"reflowMarginY"`       // 兼容：上/下边距默认值 px
+	ReflowMarginLeft    int     `json:"reflowMarginLeft"`    // 输出页左边距 px（<=0 时跟随 reflowMarginX）
+	ReflowMarginRight   int     `json:"reflowMarginRight"`   // 输出页右边距 px（<=0 时跟随 reflowMarginX）
+	ReflowMarginTop     int     `json:"reflowMarginTop"`     // 输出页上边距 px（<=0 时跟随 reflowMarginY）
+	ReflowMarginBottom  int     `json:"reflowMarginBottom"`  // 输出页下边距 px（<=0 时跟随 reflowMarginY）
+	ReflowLineGap       int     `json:"reflowLineGap"`       // 兼容：行高为 0 时，行高 = 字号 + 该值
+	ReflowLineHeight    int     `json:"reflowLineHeight"`    // 输出行高（每行占位高度）px；0=自动（字号 + 行间距）
+	ReflowWordGap       int     `json:"reflowWordGap"`       // 字格内字距 px（字格宽 = 字号 + 该值）
+	ReflowColumnGap     int     `json:"reflowColumnGap"`     // 输出两栏之间的间距 px
+	ReflowMinLineHeight int     `json:"reflowMinLineHeight"` // 识别阶段：源页墨带高度小于它的行当作噪点丢弃
+	ReflowFontSize      int     `json:"reflowFontSize"`      // 输出字号：每个字的目标高度 px；0=自动（沿用源页字高）
+	ReflowIndent        int     `json:"reflowIndent"`        // 已停用：旧版段首缩进 px，保留仅为兼容旧配置
+	ReflowIndentChars   int     `json:"reflowIndentChars"`   // 段首空几个字（按输出字格计），默认 2
+	ReflowScale         float64 `json:"reflowScale"`         // 整体缩放系数（同时作用于字号/行高/字格）
+	ReflowMaxPages      int     `json:"reflowMaxPages"`      // 单个源页最多输出页数
+	ReflowKeepFigures   bool    `json:"reflowKeepFigures"`   // 高块作为插图整体缩放，不拆字
 
 	// 10) 页面适配：等比缩放并居中到目标画布，白底填充
 	FitEnabled bool `json:"fitEnabled"`
@@ -227,12 +233,18 @@ func DefaultConfig() Config {
 		ReflowThreshold:       180,
 		ReflowMarginX:         72,
 		ReflowMarginY:         84,
+		ReflowMarginLeft:      0, // 0=跟随 reflowMarginX
+		ReflowMarginRight:     0,
+		ReflowMarginTop:       0, // 0=跟随 reflowMarginY
+		ReflowMarginBottom:    0,
 		ReflowLineGap:         10,
+		ReflowLineHeight:      0, // 0=自动（字号 + 行间距）
 		ReflowWordGap:         8,
 		ReflowColumnGap:       36,
 		ReflowMinLineHeight:   8,
 		ReflowFontSize:        0,
 		ReflowIndent:          0,
+		ReflowIndentChars:     2, // 段首空两个字
 		ReflowScale:           1.0,
 		ReflowMaxPages:        20,
 		ReflowKeepFigures:     true,
@@ -307,17 +319,17 @@ func Presets() []Preset {
 		Name: "自动纠偏 + 墨水屏", Desc: "逐页检测倾斜角并旋转校正，再二值化 + 适配 1404×1872", Config: p,
 	})
 
-	// 文字重排：在成品参数上打开第 9 节点，按目标页宽重新断行分页。
+	// 文字重排：字级位图提取 + 固定字格流式排版，段首空两个字。
 	r := p
 	r.ReflowEnabled = true
 	r.ReflowSourceColumns = 0 // 自动判断单/双栏
 	r.ReflowTargetColumns = 1
 	r.ReflowMode = "paginate"
-	r.ReflowBreakMode = "auto"
-	r.ReflowFontSize = 0  // 自动：沿用源页字号 × 缩放系数
-	r.ReflowIndent = 0    // 段首不缩进；中文书刊可设 2 × 字号
+	r.ReflowFontSize = 0     // 自动：沿用源页字高
+	r.ReflowLineHeight = 0   // 自动：字号 + 行间距
+	r.ReflowIndentChars = 2  // 段首空两个字
 	presets = append(presets, Preset{
-		Name: "文字重排（墨水屏）", Desc: "位图级分行/断词/换行重排，段落两端对齐；单栏输出，一源页可拆多页", Config: r,
+		Name: "文字重排（墨水屏）", Desc: "字级位图提取：逐字切出字形，按原段落流式重排、段首空两字；单栏输出，一源页可拆多页", Config: r,
 	})
 
 	return presets
@@ -510,6 +522,26 @@ func (c *Config) Normalize() {
 	if c.ReflowLineGap > 80 {
 		c.ReflowLineGap = 80
 	}
+	// 行高：0=自动（字号 + 行间距）；给定值不得小于字号（由重排实现再次夹紧）。
+	if c.ReflowLineHeight < 0 {
+		c.ReflowLineHeight = 0
+	}
+	if c.ReflowLineHeight > 400 {
+		c.ReflowLineHeight = 400
+	}
+	// 段首缩进按「字」计，最多 8 字。
+	if c.ReflowIndentChars < 0 {
+		c.ReflowIndentChars = 0
+	}
+	if c.ReflowIndentChars > 8 {
+		c.ReflowIndentChars = 8
+	}
+	// 四边独立边距：<=0 表示跟随旧的 marginX / marginY（兼容旧配置）。
+	for _, m := range []*int{&c.ReflowMarginLeft, &c.ReflowMarginRight, &c.ReflowMarginTop, &c.ReflowMarginBottom} {
+		if *m < 0 {
+			*m = 0
+		}
+	}
 	if c.ReflowWordGap < 0 {
 		c.ReflowWordGap = 0
 	}
@@ -561,11 +593,24 @@ func (c *Config) Normalize() {
 		c.TargetH = 64
 	}
 	// 重排边距按目标画布自适应上限，避免用户填入超大值导致可用宽度为 0。
-	if c.ReflowMarginX > c.TargetW/3 {
-		c.ReflowMarginX = c.TargetW / 3
+	maxMX, maxMY := c.TargetW/3, c.TargetH/3
+	if c.ReflowMarginX > maxMX {
+		c.ReflowMarginX = maxMX
 	}
-	if c.ReflowMarginY > c.TargetH/3 {
-		c.ReflowMarginY = c.TargetH / 3
+	if c.ReflowMarginY > maxMY {
+		c.ReflowMarginY = maxMY
+	}
+	if c.ReflowMarginLeft > maxMX {
+		c.ReflowMarginLeft = maxMX
+	}
+	if c.ReflowMarginRight > maxMX {
+		c.ReflowMarginRight = maxMX
+	}
+	if c.ReflowMarginTop > maxMY {
+		c.ReflowMarginTop = maxMY
+	}
+	if c.ReflowMarginBottom > maxMY {
+		c.ReflowMarginBottom = maxMY
 	}
 	if c.ReflowIndent > c.TargetW/2 {
 		c.ReflowIndent = c.TargetW / 2

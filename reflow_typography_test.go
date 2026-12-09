@@ -128,14 +128,15 @@ func TestReflowFontSizeScalesGlyphs(t *testing.T) {
 	}
 }
 
-// 段首缩进：每段第一行墨迹起点应右移 indent 像素，后续行不受影响。
+// 段首缩进：每段第一行按「字」缩进，后续行顶格。
 func TestReflowParagraphIndent(t *testing.T) {
 	base := reflowTestConfig()
 	base.TargetW, base.TargetH = 600, 400
-	base.ReflowFontSize = 12 // 字号固定，缩进以版面 px 计
+	base.ReflowFontSize = 12
+	base.ReflowIndentChars = 0
 	a := RenderPages(base, image.Image(paragraphPage()), 0)
 	d := *base
-	d.ReflowIndent = 24
+	d.ReflowIndentChars = 2
 	b := RenderPages(&d, image.Image(paragraphPage()), 0)
 	if len(a) == 0 || len(b) == 0 {
 		t.Fatal("缩进测试无输出")
@@ -146,7 +147,7 @@ func TestReflowParagraphIndent(t *testing.T) {
 	}
 	firstA, firstB := ba[0].x0, bb[0].x0
 	if firstB-firstA < 18 {
-		t.Fatalf("段首缩进 24px 未生效: 首行起点 %d→%d", firstA, firstB)
+		t.Fatalf("段首空两个字未生效: 首行起点 %d→%d", firstA, firstB)
 	}
 	// 第二行属于同一段但非首行，不应缩进。
 	if len(ba) > 1 && len(bb) > 1 {
@@ -156,24 +157,52 @@ func TestReflowParagraphIndent(t *testing.T) {
 	}
 }
 
-// 两端对齐：同一段的所有输出行右端应对齐到栏宽右边界，长短差不超过 4px。
-func TestReflowJustifiesParagraphLines(t *testing.T) {
+// 流式排版：固定字格下，段内所有非末行右端应一致（长短差不超过一个字格）。
+func TestReflowFlowLinesAreUniform(t *testing.T) {
 	c := reflowTestConfig()
 	c.TargetW, c.TargetH = 600, 400
+	c.ReflowFontSize = 12    // 使字数不能整除每行容量，段末行自然短
+	c.ReflowIndentChars = 0  // 本测试只验证流式齐行，缩进由单独用例覆盖
 	pages := RenderPages(c, image.Image(shortLinePage()), 0)
 	if len(pages) == 0 {
-		t.Fatal("齐行测试无输出")
+		t.Fatal("流式排版测试无输出")
 	}
 	bands := inkBands(pages[0].Gray)
-	if len(bands) < 2 {
-		t.Fatalf("需要至少两行输出才能验证齐行，得到 %d 行", len(bands))
+	if len(bands) < 3 {
+		t.Fatalf("需要至少 3 行输出（含段末短行），得到 %d 行", len(bands))
 	}
-	wantRight := c.ReflowMarginX + reflowContentWidth(c)
-	// 段末只剩一两个字时会主动放弃对齐（避免夸张字缝），因此只检查前面的行。
-	for i, b := range bands[:len(bands)-1] {
-		if absInt(b.x1-wantRight) > 4 {
-			t.Fatalf("第 %d 行右端 %d，期望 %d（长短不齐）", i+1, b.x1, wantRight)
+	cellW := c.ReflowFontSize + c.ReflowWordGap
+	if cellW < 1 {
+		cellW = pages[0].Reflow.FontSize + c.ReflowWordGap
+	}
+	full := bands[:len(bands)-1]
+	for i := 1; i < len(full); i++ {
+		if absInt(full[i].x1-full[0].x1) > cellW+2 {
+			t.Fatalf("第 %d 行右端 %d 与首行 %d 相差超过一个字格（长短不齐）", i+1, full[i].x1, full[0].x1)
 		}
+		if absInt(full[i].x0-full[0].x0) > 2 {
+			t.Fatalf("第 %d 行起点 %d 与首行 %d 不对齐", i+1, full[i].x0, full[0].x0)
+		}
+	}
+	// 段末行自然短，不做两端对齐拉伸。
+	if bands[len(bands)-1].x1 >= full[0].x1 {
+		t.Fatal("段末行应自然短于满行（流式，非两端对齐）")
+	}
+}
+
+// 字级提取：应真的从扫描图里抠出大量独立字形，而不是整行搬过来。
+func TestReflowExtractsGlyphs(t *testing.T) {
+	c := reflowTestConfig()
+	pages := RenderPages(c, image.Image(textPage()), 0)
+	if pages[0].Reflow.Glyphs < 100 {
+		t.Fatalf("字级提取数量异常: %d，期望 >=100", pages[0].Reflow.Glyphs)
+	}
+	if pages[0].Reflow.Paragraphs < 1 {
+		t.Fatal("未识别出段落")
+	}
+	if pages[0].Reflow.FontSize < 4 || pages[0].Reflow.LineHeight < pages[0].Reflow.FontSize {
+		t.Fatalf("字号/行高异常: font=%d lineH=%d",
+			pages[0].Reflow.FontSize, pages[0].Reflow.LineHeight)
 	}
 }
 

@@ -292,15 +292,76 @@ func TestParamSourceColumns(t *testing.T) {
 	}
 }
 
-func TestParamBreakMode(t *testing.T) {
+// 行高：给定值直接决定每行占位高度，应改变输出与页数。
+func TestParamLineHeight(t *testing.T) {
 	base := reflowTestConfig()
-	base.ReflowBreakMode = "word"
-	a := RenderPages(base, image.Image(spacedWordsPage()), 0)
+	a := RenderPages(base, image.Image(textPage()), 0)
 	d := *base
-	d.ReflowBreakMode = "char"
-	b := RenderPages(&d, image.Image(spacedWordsPage()), 0)
+	d.ReflowLineHeight = 26
+	b := RenderPages(&d, image.Image(textPage()), 0)
 	if sigPages(a) == sigPages(b) {
-		t.Fatalf("断行 word→char 输出未变化: %s", sigPages(a))
+		t.Fatalf("行高 自动→26 输出未变化: %s", sigPages(a))
+	}
+	if len(b) < len(a) {
+		t.Fatalf("行高增大应使页数不减，实际 %d→%d", len(a), len(b))
+	}
+	if b[0].Reflow.LineHeight != 26 {
+		t.Fatalf("ReflowInfo.LineHeight=%d，期望 26", b[0].Reflow.LineHeight)
+	}
+}
+
+// 右侧、下侧独立边距：与左/上分开生效。
+func TestParamMarginRight(t *testing.T) {
+	base := reflowTestConfig()
+	a := RenderPages(base, image.Image(textPage()), 0)
+	d := *base
+	d.ReflowMarginRight = 60 // < TargetW/3
+	b := RenderPages(&d, image.Image(textPage()), 0)
+	if sigPages(a) == sigPages(b) {
+		t.Fatalf("右边距 12→60 输出未变化: %s", sigPages(a))
+	}
+}
+
+func TestParamMarginBottom(t *testing.T) {
+	base := reflowTestConfig()
+	a := RenderPages(base, image.Image(textPage()), 0)
+	d := *base
+	d.ReflowMarginBottom = 60 // < TargetH/3
+	b := RenderPages(&d, image.Image(textPage()), 0)
+	if sigPages(a) == sigPages(b) {
+		t.Fatalf("下边距 12→60 输出未变化: %s", sigPages(a))
+	}
+}
+
+// 段首缩进字数改变输出（字级流式重排按字格缩进）。
+func TestParamIndentChars(t *testing.T) {
+	base := reflowTestConfig()
+	base.TargetW, base.TargetH = 600, 400
+	base.ReflowFontSize = 12
+	base.ReflowIndentChars = 0
+	a := RenderPages(base, image.Image(paragraphPage()), 0)
+	d := *base
+	d.ReflowIndentChars = 3
+	b := RenderPages(&d, image.Image(paragraphPage()), 0)
+	if sigPages(a) == sigPages(b) {
+		t.Fatalf("段首缩进 0→3 字输出未变化: %s", sigPages(a))
+	}
+	if b[0].Reflow.IndentChars != 3 {
+		t.Fatalf("ReflowInfo.IndentChars=%d，期望 3", b[0].Reflow.IndentChars)
+	}
+}
+
+// 字级提取后，旧版的「断行模式 / px 缩进」已停用，不应再影响输出。
+// 保留字段只是为了兼容旧配置，不代表仍参与运算。
+func TestReflowDeprecatedParamsIgnored(t *testing.T) {
+	base := reflowTestConfig()
+	a := RenderPages(base, image.Image(textPage()), 0)
+	d := *base
+	d.ReflowBreakMode = "word"
+	d.ReflowIndent = 40
+	b := RenderPages(&d, image.Image(textPage()), 0)
+	if sigPages(a) != sigPages(b) {
+		t.Fatal("已停用的断行模式/px 缩进不应影响输出")
 	}
 }
 
