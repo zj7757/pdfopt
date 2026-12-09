@@ -589,10 +589,15 @@
           <div class="row"><label>缩放</label><input type="range" id="reflowScale" min="0.4" max="2" step="0.05"><input type="number" class="num" id="reflowScale_n" step="0.05"></div>
           <div class="row"><label>左/右边距</label><input type="number" class="num" id="reflowMarginX" step="1" style="width:72px"><span class="unit">px</span></div>
           <div class="row"><label>上/下边距</label><input type="number" class="num" id="reflowMarginY" step="1" style="width:72px"><span class="unit">px</span></div>
-          <div class="row"><label>行间距</label><input type="number" class="num" id="reflowLineGap" step="1" style="width:72px"><span class="unit">px</span></div>
+          <div class="row"><label title="输出页上相邻两行之间留的空白。越大排版越稀疏、页数越多；整页缩放模式会随缩放同步缩小。">行间距</label><input type="number" class="num" id="reflowLineGap" step="1" style="width:72px"><span class="unit">px</span></div>
           <div class="row"><label>词间距</label><input type="number" class="num" id="reflowWordGap" step="1" style="width:72px"><span class="unit">px</span></div>
           <div class="row"><label>栏间距</label><input type="number" class="num" id="reflowColumnGap" step="1" style="width:72px"><span class="unit">px</span></div>
-          <div class="row"><label>最小行高</label><input type="number" class="num" id="reflowMinLineHeight" step="1" style="width:72px"><span class="unit">px</span></div>
+          <div class="row"><label title="源页上判定『一行文字』的最小墨迹高度：低于它的水平墨带当作噪点丢弃。作用在源图、管识别，与输出页的行间距是两个不同阶段。">最小行高</label><input type="number" class="num" id="reflowMinLineHeight" step="1" style="width:72px"><span class="unit">px</span></div>
+          <div class="hint info" style="margin:2px 0 6px">
+            <b>行间距 ≠ 最小行高</b>，二者作用在不同阶段、互不相加：<br>
+            · <b>行间距</b>＝<b>排版</b>时输出页上「行与行之间」的留白，越大越稀疏、页数越多；<br>
+            · <b>最小行高</b>＝<b>识别</b>时源页上「一行字至少多高才算文字」，用来滤掉噪点，太小会把噪点当字、太大可能漏掉小字。
+          </div>
           <div class="row"><label>墨迹阈值</label><input type="number" class="num" id="reflowThreshold" step="1" style="width:72px"></div>
           <div class="row"><label>最多页数</label><input type="number" class="num" id="reflowMaxPages" step="1" style="width:72px"><span class="unit" style="width:auto;color:var(--muted)">/ 每源页</span></div>
           <div class="group-head" style="margin-top:10px;margin-bottom:2px">

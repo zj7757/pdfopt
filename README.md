@@ -37,12 +37,19 @@
 | `reflowTargetColumns` | 输出栏数：`1` 或 `2` |
 | `reflowBreakMode` | `auto` 自动 / `word` 按空白断词 / `char` 按估算字宽（中文走这条） |
 | `reflowMarginX` / `reflowMarginY` | 输出页左右 / 上下边距（px） |
-| `reflowLineGap` / `reflowWordGap` / `reflowColumnGap` | 行距 / 词距 / 栏距（px，类似 `-gy` / `-gx`） |
-| `reflowMinLineHeight` | 小于该高度的行视为噪点丢弃 |
+| `reflowLineGap` / `reflowWordGap` / `reflowColumnGap` | 输出页的行距 / 词距 / 栏距（px，排版留白，类似 `-gy` / `-gx`） |
+| `reflowMinLineHeight` | 源页上「一行字」的最小墨迹高度（px），低于它的水平墨带当作噪点丢弃；**识别阶段**的过滤门槛 |
 | `reflowThreshold` | 墨迹判定灰度阈值 |
 | `reflowScale` | 分页模式下的手动缩放系数；fit 模式自动计算、此值禁用 |
 | `reflowMaxPages` | 单个源页最多输出页数，超出截断 |
 | `reflowKeepFigures` | 高块（插图/公式）整块保留、不拆成碎行 |
+
+**「行间距」与「最小行高」的区别**（名字相近但完全不同，数值互不相加）：
+
+- `reflowLineGap`（行间距）作用于**输出页的排版阶段**：重排后相邻两行之间留多少垂直空白。越大排版越稀疏、页数越多；`fit` 模式下会随缩放同步缩小。对应 k2pdfopt 的 `-gy`。
+- `reflowMinLineHeight`（最小行高）作用于**源页的识别阶段**：水平投影检测出的每个文字带，墨迹高度小于该值就被当作噪点丢弃，不参与重排。它决定「什么算一行字」——太小会把噪点/装订线杂点当文字，太大可能漏掉小字或细笔画行。单位是源图像素，与输出页尺寸无关。
+
+简言之：一个管「识别」（行高滤噪，输入端），一个管「排版」（行间留白，输出端）。这也是为什么调大行间距不会改变识别出的行数，而调大最小行高可能让某些行整行消失。
 
 内置预设「文字重排（墨水屏）」会打开该节点并套用单栏自动分页参数。一致性自检对重排多页同样逐页有效（校验当前查看的子页）。
 

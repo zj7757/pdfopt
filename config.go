@@ -111,10 +111,10 @@ type Config struct {
 	ReflowThreshold     int    `json:"reflowThreshold"`     // 墨迹判定灰度
 	ReflowMarginX       int    `json:"reflowMarginX"`       // 输出页左右边距 px
 	ReflowMarginY       int    `json:"reflowMarginY"`       // 输出页上下边距 px
-	ReflowLineGap       int    `json:"reflowLineGap"`       // 行间距 px（类似 -gy）
-	ReflowWordGap       int    `json:"reflowWordGap"`       // 词/片段间距 px（类似 -gx）
-	ReflowColumnGap     int    `json:"reflowColumnGap"`     // 输出两栏之间的间距 px
-	ReflowMinLineHeight int    `json:"reflowMinLineHeight"` // 小于该高度的行视为噪点
+	ReflowLineGap       int    `json:"reflowLineGap"`       // 排版阶段：输出页相邻行的垂直留白 px（类似 -gy）
+	ReflowWordGap       int    `json:"reflowWordGap"`       // 排版阶段：词/片段间距 px（类似 -gx）
+	ReflowColumnGap     int    `json:"reflowColumnGap"`     // 排版阶段：输出两栏之间的间距 px
+	ReflowMinLineHeight int    `json:"reflowMinLineHeight"` // 识别阶段：源页墨带高度小于它的行当作噪点丢弃；与行间距无关
 	ReflowScale         float64 `json:"reflowScale"`        // 分页模式下的缩放系数
 	ReflowMaxPages      int    `json:"reflowMaxPages"`      // 单个源页最多输出页数
 	ReflowKeepFigures   bool   `json:"reflowKeepFigures"`   // 高块作为插图整体缩放，不拆行
