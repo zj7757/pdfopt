@@ -102,16 +102,13 @@ type Config struct {
 
 	// 9) 文字重排（OCR 风格字符提取 + 流式排版）：
 	// 从扫描图里逐个抠出字符位图（连通域分析，不做识别），再按给定字号、
-	// 行间距、四边距和段首缩进重新流式排版；一页源页可能排成多页输出页。
-	// 参数只保留这 8 项，其余（源栏识别、插图保留、分页上限）为内部策略。
-	ReflowEnabled      bool `json:"reflowEnabled"`
-	ReflowFontSize     int  `json:"reflowFontSize"`     // 字号：字符位图缩放到的目标高度 px；0=自动（沿用源页字高）
-	ReflowLineGap      int  `json:"reflowLineGap"`      // 行间距 px：行高 = 字号 + 行间距
-	ReflowMarginLeft   int  `json:"reflowMarginLeft"`   // 左边距 px
-	ReflowMarginRight  int  `json:"reflowMarginRight"`  // 右边距 px
-	ReflowMarginTop    int  `json:"reflowMarginTop"`    // 上边距 px
-	ReflowMarginBottom int  `json:"reflowMarginBottom"` // 下边距 px
-	ReflowIndentChars  int  `json:"reflowIndentChars"`  // 段首缩进字数，默认 2（中文书刊「空两字」）
+	// 行间距和段首缩进重新流式排版；一页源页可能排成多页输出页。
+	// 只有这三项可调；页内边距由切边/手动切边节点负责，源栏识别、插图保留、
+	// 分页上限都是内部策略。
+	ReflowEnabled     bool `json:"reflowEnabled"`
+	ReflowFontSize    int  `json:"reflowFontSize"`    // 字号：字符位图缩放到的目标高度 px；0=自动（沿用源页字高）
+	ReflowLineGap     int  `json:"reflowLineGap"`     // 行间距 px：行高 = 字号 + 行间距
+	ReflowIndentChars int  `json:"reflowIndentChars"` // 段首缩进字数，默认 2（中文书刊「空两字」）
 
 	// 10) 页面适配：等比缩放并居中到目标画布，白底填充
 	FitEnabled bool `json:"fitEnabled"`
@@ -214,11 +211,7 @@ func DefaultConfig() Config {
 		ReflowEnabled:         false,
 		ReflowFontSize:        0,  // 0=自动：沿用源页字高
 		ReflowLineGap:         10, // 行高 = 字号 + 行间距
-		ReflowMarginLeft:      72,
-		ReflowMarginRight:     72,
-		ReflowMarginTop:       84,
-		ReflowMarginBottom:    84,
-		ReflowIndentChars:     2, // 段首空两个字
+		ReflowIndentChars:     2,  // 段首空两个字
 		FitEnabled:            false,
 		TargetW:               1404,
 		TargetH:               1872,
@@ -459,9 +452,9 @@ func (c *Config) Normalize() {
 	c.DeskewAngleOdd = clampAngle(c.DeskewAngleOdd)
 	c.DeskewAngleEven = clampAngle(c.DeskewAngleEven)
 
-	// 文字重排：只保留字号、行间距、四边距、段首缩进四个可调维度。
-	// 源栏识别、插图整块保留、分页上限改为内部策略，不再暴露为参数，
-	// 避免用户配出互相矛盾或必然失效的组合。
+	// 文字重排：只保留字号、行间距、段首缩进三个可调维度。
+	// 页内边距由切边/手动切边节点负责；源栏识别、插图整块保留、分页上限
+	// 改为内部策略，不再暴露为参数。
 	if c.ReflowFontSize < 0 {
 		c.ReflowFontSize = 0
 	}
@@ -482,31 +475,12 @@ func (c *Config) Normalize() {
 	if c.ReflowIndentChars > 8 {
 		c.ReflowIndentChars = 8
 	}
-	for _, m := range []*int{&c.ReflowMarginLeft, &c.ReflowMarginRight, &c.ReflowMarginTop, &c.ReflowMarginBottom} {
-		if *m < 0 {
-			*m = 0
-		}
-	}
 
 	if c.TargetW < 64 {
 		c.TargetW = 64
 	}
 	if c.TargetH < 64 {
 		c.TargetH = 64
-	}
-	// 重排边距按目标画布自适应上限，避免用户填入超大值导致可用宽度为 0。
-	maxMX, maxMY := c.TargetW/3, c.TargetH/3
-	if c.ReflowMarginLeft > maxMX {
-		c.ReflowMarginLeft = maxMX
-	}
-	if c.ReflowMarginRight > maxMX {
-		c.ReflowMarginRight = maxMX
-	}
-	if c.ReflowMarginTop > maxMY {
-		c.ReflowMarginTop = maxMY
-	}
-	if c.ReflowMarginBottom > maxMY {
-		c.ReflowMarginBottom = maxMY
 	}
 	if c.OutputDPI < 1 {
 		c.OutputDPI = 200

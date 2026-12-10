@@ -10,7 +10,8 @@ import (
 
 // 参数敏感性测试：逐一改变重排参数，确认输出确实随之变化，且变化方向符合语义。
 // 这样可证明每个参数"真的生效"，而不是界面上的摆设。
-// 当前重排只暴露 6 个可调参数：字号、行间距、四边距、段首缩进。
+// 当前重排只暴露 3 个可调参数：字号、行间距、段首缩进。
+// 页内边距已取消 —— 它由切边/手动切边节点负责，重排铺满目标画布。
 
 func sigPages(pages []PageResult) string {
 	var b strings.Builder
@@ -27,18 +28,6 @@ func sigPages(pages []PageResult) string {
 	// 仅比较黑像素数会漏掉「像素总数相同但位置不同」的情况（断行位置尤其明显）。
 	fmt.Fprintf(&b, "hash=%x", h.Sum64())
 	return b.String()
-}
-
-func firstInkX(g *image.Gray) int {
-	w, h := g.Bounds().Dx(), g.Bounds().Dy()
-	for x := 0; x < w; x++ {
-		for y := 0; y < h; y++ {
-			if g.Pix[y*g.Stride+x] < 128 {
-				return x
-			}
-		}
-	}
-	return -1
 }
 
 // twoColumnPage 左右两栏，中间 100px 订口，用于验证源栏自动识别。
@@ -107,57 +96,6 @@ func TestParamLineGap(t *testing.T) {
 	wantLH := b[0].Reflow.FontSize + 20
 	if b[0].Reflow.LineHeight != wantLH {
 		t.Fatalf("ReflowInfo.LineHeight=%d，期望 字号+行间距=%d", b[0].Reflow.LineHeight, wantLH)
-	}
-}
-
-func TestParamMarginLeft(t *testing.T) {
-	base := reflowTestConfig()
-	a := RenderPages(base, image.Image(textPage()), 0)
-	d := *base
-	d.ReflowMarginLeft = 40 // < TargetW/3
-	b := RenderPages(&d, image.Image(textPage()), 0)
-	if len(a) == 0 || len(b) == 0 {
-		t.Fatal("重排无输出")
-	}
-	xa, xb := firstInkX(a[0].Gray), firstInkX(b[0].Gray)
-	if xb <= xa {
-		t.Fatalf("左边距 12→40，首行墨迹起点应右移，实际 %d→%d", xa, xb)
-	}
-}
-
-func TestParamMarginRight(t *testing.T) {
-	base := reflowTestConfig()
-	a := RenderPages(base, image.Image(textPage()), 0)
-	d := *base
-	d.ReflowMarginRight = 60 // < TargetW/3
-	b := RenderPages(&d, image.Image(textPage()), 0)
-	if sigPages(a) == sigPages(b) {
-		t.Fatalf("右边距 12→60 输出未变化: %s", sigPages(a))
-	}
-}
-
-func TestParamMarginTop(t *testing.T) {
-	base := reflowTestConfig()
-	a := RenderPages(base, image.Image(textPage()), 0)
-	d := *base
-	d.ReflowMarginTop = 60 // < TargetH/3
-	b := RenderPages(&d, image.Image(textPage()), 0)
-	if sigPages(a) == sigPages(b) {
-		t.Fatalf("上边距 12→60 输出未变化: %s", sigPages(a))
-	}
-	if len(b) < len(a) {
-		t.Fatalf("上边距增大应使页数不减，实际 %d→%d", len(a), len(b))
-	}
-}
-
-func TestParamMarginBottom(t *testing.T) {
-	base := reflowTestConfig()
-	a := RenderPages(base, image.Image(textPage()), 0)
-	d := *base
-	d.ReflowMarginBottom = 60 // < TargetH/3
-	b := RenderPages(&d, image.Image(textPage()), 0)
-	if sigPages(a) == sigPages(b) {
-		t.Fatalf("下边距 12→60 输出未变化: %s", sigPages(a))
 	}
 }
 

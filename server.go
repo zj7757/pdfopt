@@ -379,6 +379,8 @@ func (a *App) routes() http.Handler {
 			w.Header().Set("X-Reflow-Scale", strconv.FormatFloat(res.Reflow.Scale, 'f', 3, 64))
 			w.Header().Set("X-Reflow-Source-Columns", strconv.Itoa(res.Reflow.SourceColumns))
 			w.Header().Set("X-Reflow-Glyphs", strconv.Itoa(res.Reflow.Glyphs))
+			w.Header().Set("X-Reflow-Puncts", strconv.Itoa(res.Reflow.Puncts))
+			w.Header().Set("X-Reflow-Attached", strconv.Itoa(res.Reflow.Attached))
 			w.Header().Set("X-Reflow-Paragraphs", strconv.Itoa(res.Reflow.Paragraphs))
 		}
 		enc, err := EncodePage(res, cfg.JPEGQuality)

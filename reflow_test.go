@@ -7,13 +7,12 @@ import (
 
 // reflowTestConfig 构造一个把规则文字页重排到小画布的配置。
 // 目标页很小（200×260），源页 900×1200 有大量文字行，必然需要分页。
-// 重排参数只有字号、行间距、四边距、段首缩进四项，其余为内部策略。
+// 重排参数只有字号、行间距、段首缩进三项；页内边距由切边节点负责，
+// 重排铺满整个目标画布。
 func reflowTestConfig() *Config {
 	c := DefaultConfig()
 	c.Normalize()
 	c.ReflowEnabled = true
-	c.ReflowMarginLeft, c.ReflowMarginRight = 12, 12
-	c.ReflowMarginTop, c.ReflowMarginBottom = 12, 12
 	c.ReflowLineGap = 4
 	c.TargetW, c.TargetH = 200, 260
 	c.FitEnabled = false

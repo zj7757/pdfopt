@@ -221,11 +221,41 @@ func TestReflowMergesShortSourceLines(t *testing.T) {
 	}
 }
 
+// 书眉过滤：贴在页面上下边缘、且字高明显小于正文的行（书眉、页码、页脚）
+// 应被丢弃，否则每页重复的页眉会混进正文流打乱段落还原。
+func TestDropRunningHead(t *testing.T) {
+	const pageH, bodyH = 2132, 42
+	lines := []reflowSrcLine{
+		{y0: 126, y1: 160, h: 34, x0: 484, x1: 1230}, // 书眉：贴顶 + 字高偏小 → 丢弃
+		{y0: 235, y1: 277, h: 39, x0: 66, x1: 1278},  // 正文首行：虽靠近顶部但字高正常 → 保留
+		{y0: 2000, y1: 2030, h: 30, x0: 600, x1: 800}, // 页脚页码 → 丢弃
+	}
+	out := dropReflowEdgeLines(lines, pageH, bodyH)
+	if len(out) != 1 {
+		t.Fatalf("应只保留正文首行，实际保留 %d 行", len(out))
+	}
+	if out[0].y0 != 235 {
+		t.Fatalf("保留的行应为正文首行（y0=235），实际 y0=%d", out[0].y0)
+	}
+}
+
+// 边缘行的字高与正文相同时不丢弃：正文首行常常就贴着页面顶部。
+func TestDropRunningHeadKeepsFullSizeEdgeLine(t *testing.T) {
+	const pageH, bodyH = 2132, 42
+	lines := []reflowSrcLine{{y0: 126, y1: 168, h: 42, x0: 66, x1: 1278}}
+	out := dropReflowEdgeLines(lines, pageH, bodyH)
+	if len(out) != 1 {
+		t.Fatal("与正文同字高的贴边行不应被丢弃")
+	}
+}
+
 // 按真实字宽排版：全角占一字高宽、半角占一半，不再强行等宽。
+// 缩放基准是「字高窗口」s1-s0（同一行字符共用），不是字符自身的墨迹高度，
+// 这样标点、横画等矮部件不会被放大成整行高。
 func TestCharOutWKeepsRealWidth(t *testing.T) {
 	const inkH = 20
-	full := reflowChar{x0: 0, x1: 20, y0: 0, y1: inkH, kind: reflowCharInk} // 全角：宽 ≈ 字高
-	half := reflowChar{x0: 0, x1: 10, y0: 0, y1: inkH, kind: reflowCharInk} // 半角：宽 ≈ 半字高
+	full := reflowChar{x0: 0, x1: 20, y0: 0, y1: inkH, s0: 0, s1: inkH, kind: reflowCharInk} // 全角：宽 ≈ 字高
+	half := reflowChar{x0: 0, x1: 10, y0: 0, y1: inkH, s0: 0, s1: inkH, kind: reflowCharInk} // 半角：宽 ≈ 半字高
 	if w := charOutW(full, 40); w != 40 {
 		t.Fatalf("全角字符在字号 40 下应占 40px，得到 %d", w)
 	}
@@ -234,39 +264,188 @@ func TestCharOutWKeepsRealWidth(t *testing.T) {
 	}
 }
 
-// 连通域聚类：一个汉字的多个部件应合并成一个字符，且 y 范围统一取整行墨带。
+// 中文标点按全角宽度推进：只按墨迹宽度推进会让「文字，文字」挤成「文字,文字」。
+func TestPunctTakesFullWidth(t *testing.T) {
+	const inkH = 20
+	// 逗号：墨迹只有 4px 宽、6px 高，落在行底部
+	comma := reflowChar{x0: 0, x1: 4, y0: 14, y1: 20, s0: 0, s1: inkH, kind: reflowCharInk, punct: true}
+	if !isReflowPunct(comma, inkH) {
+		t.Fatal("底部窄小墨迹应被识别为标点")
+	}
+	if w := charOutW(comma, 40); w != 40 {
+		t.Fatalf("标点应占一个全角宽度 40px，得到 %d", w)
+	}
+	// 正文方块字不应被判为标点
+	body := reflowChar{x0: 0, x1: 18, y0: 0, y1: 20, s0: 0, s1: inkH, kind: reflowCharInk}
+	if isReflowPunct(body, inkH) {
+		t.Fatal("满格方块字被误判为标点")
+	}
+	// 数字等窄体字符高度接近字高，也不应是标点（否则会被撑成全角）
+	digit := reflowChar{x0: 0, x1: 10, y0: 1, y1: 19, s0: 0, s1: inkH, kind: reflowCharInk}
+	if isReflowPunct(digit, inkH) {
+		t.Fatal("高度接近字高的窄字符被误判为标点")
+	}
+}
+
+// 标点不落行首：换行时若标点放不下，应把上一字符一并移到下一行。
+func TestNoPunctAtLineStart(t *testing.T) {
+	m := &reflowMetrics{fontSize: 10, lineHeight: 14, colW: 50}
+	body := func(x int) reflowChar {
+		return reflowChar{x0: x, x1: x + 12, y0: 0, y1: 10, s0: 0, s1: 10, kind: reflowCharInk}
+	}
+	comma := reflowChar{x0: 500, x1: 503, y0: 8, y1: 10, s0: 0, s1: 10, kind: reflowCharInk, punct: true}
+	p := reflowParagraph{}
+	// 4 个正文（每个 12px，合计 48，栏宽 50）+ 1 个标点（10px）→ 标点放不下，
+	// 应把行尾的正文一并带到下一行，而不是让标点独占行首。
+	for i := 0; i < 4; i++ {
+		p.chars = append(p.chars, body(i*12))
+	}
+	p.chars = append(p.chars, comma)
+	lines := layoutReflowParagraph(p, m)
+	if len(lines) != 2 {
+		t.Fatalf("应排成 2 行，得到 %d 行", len(lines))
+	}
+	if len(lines[1].chars) == 0 {
+		t.Fatal("第二行为空")
+	}
+	if lines[1].chars[0].punct {
+		t.Fatal("标点落在行首（避头尾失效）")
+	}
+	if len(lines[0].chars) != 3 {
+		t.Fatalf("避头尾应把行尾字一并带到下一行，首行应为 3 字，实际 %d", len(lines[0].chars))
+	}
+}
+
+// 连通域聚类：一个汉字的多个左右部件应合并成一个字符。
 func TestGroupReflowCharsMergesParts(t *testing.T) {
 	const inkH = 20
-	band := reflowBand{y0: 0, y1: inkH}
 	// 前两块是一个汉字的左右部件（间隙 2px），第三块是下一个独立汉字（间隙 20px）
 	blobs := []reflowBlob{
 		{x0: 0, y0: 0, x1: 9, y1: 20, area: 120},
 		{x0: 11, y0: 0, x1: 20, y1: 20, area: 110},
 		{x0: 40, y0: 0, x1: 59, y1: 20, area: 220},
 	}
-	chars := groupReflowChars(blobs, inkH, band)
-	if len(chars) != 2 {
-		t.Fatalf("应聚成 2 个字符（前两部件合并），实际 %d", len(chars))
+	groups, _ := groupReflowChars(blobs, inkH)
+	if len(groups) != 2 {
+		t.Fatalf("应聚成 2 个字符（前两部件合并），实际 %d", len(groups))
 	}
-	if w := chars[0].x1 - chars[0].x0; w != 20 {
+	if w := groups[0].x1 - groups[0].x0; w != 20 {
 		t.Fatalf("合并后字符宽应为 20，实际 %d", w)
-	}
-	if chars[0].y0 != band.y0 || chars[0].y1 != band.y1 {
-		t.Fatal("字符 y 范围应统一取整行墨带，避免缩放变形")
 	}
 }
 
 // 连通域聚类：两个相邻汉字即使贴得很近，也不能被吞成一个字符。
 func TestGroupReflowCharsNoSwallowNeighbors(t *testing.T) {
 	const inkH = 20
-	band := reflowBand{y0: 0, y1: inkH}
 	// 间隙只有 1px：合并后会达 41px ≈ 两字高，必须被宽度约束拒绝
 	blobs := []reflowBlob{
 		{x0: 0, y0: 0, x1: 20, y1: 20, area: 400},
 		{x0: 21, y0: 0, x1: 41, y1: 20, area: 400},
 	}
-	chars := groupReflowChars(blobs, inkH, band)
-	if len(chars) != 2 {
-		t.Fatalf("相邻两字不应被吞成一个，实际聚成 %d 个", len(chars))
+	groups, _ := groupReflowChars(blobs, inkH)
+	if len(groups) != 2 {
+		t.Fatalf("相邻两字不应被吞成一个，实际聚成 %d 个", len(groups))
 	}
 }
+
+// 偏旁吸附：窄偏旁与够宽的主体虽然间隙大于聚类阈值，仍应被合并回一个字。
+func TestAttachNarrowPartsToNeighbor(t *testing.T) {
+	const inkH = 20
+	// 三组「偏旁 7px + 间隙 4px + 主体 12px」，字间间隙 12px。
+	// 间隙 4 大于聚类退化阈值 3，第一轮不会合并，必须靠吸附。
+	var blobs []reflowBlob
+	for k := 0; k < 3; k++ {
+		base := k * 35
+		blobs = append(blobs,
+			reflowBlob{x0: base, y0: 0, x1: base + 7, y1: inkH, area: 70},
+			reflowBlob{x0: base + 11, y0: 0, x1: base + 23, y1: inkH, area: 200},
+		)
+	}
+	groups, attached := groupReflowChars(blobs, inkH)
+	if len(groups) != 3 {
+		t.Fatalf("应吸附成 3 个字，实际 %d 组（attached=%d）", len(groups), attached)
+	}
+	if attached != 3 {
+		t.Fatalf("应记录 3 处偏旁吸附，实际 %d", attached)
+	}
+	for i, grp := range groups {
+		if w := grp.x1 - grp.x0; w != 23 {
+			t.Fatalf("第 %d 字合并后宽应为 23，实际 %d", i+1, w)
+		}
+	}
+}
+
+// 窄+窄：数字/西文串里相邻两个窄字符之间是正常字距，不能被误吸附成一个。
+func TestNoAttachBetweenNarrowChars(t *testing.T) {
+	const inkH = 20
+	// 「窄 7px + 正常字距 8px + 窄 13px」重复三组，组间也是 8px 正常字距
+	var blobs []reflowBlob
+	for k := 0; k < 3; k++ {
+		base := k * 36
+		blobs = append(blobs,
+			reflowBlob{x0: base, y0: 0, x1: base + 7, y1: inkH, area: 70},
+			reflowBlob{x0: base + 15, y0: 0, x1: base + 28, y1: inkH, area: 180},
+		)
+	}
+	groups, attached := groupReflowChars(blobs, inkH)
+	if len(groups) != 6 {
+		t.Fatalf("窄字符之间是正常字距，不应吸附；期望 6 组，实际 %d（attached=%d）", len(groups), attached)
+	}
+}
+
+// 重叠归并：水平范围明显重叠的两组必须合并，否则同一笔会被画两次（重复）。
+func TestMergeOverlappingGroups(t *testing.T) {
+	const inkH = 20
+	groups := []reflowBlob{
+		{x0: 0, x1: 12, y0: 0, y1: inkH, area: 100},
+		{x0: 8, x1: 20, y0: 0, y1: inkH, area: 100}, // 与上一组重叠 4px
+		{x0: 40, x1: 52, y0: 0, y1: inkH, area: 100},
+	}
+	out := mergeOverlapGroups(groups, inkH)
+	if len(out) != 2 {
+		t.Fatalf("重叠的两组应合并，期望 2 组，实际 %d", len(out))
+	}
+	if out[0].x0 != 0 || out[0].x1 != 20 {
+		t.Fatalf("合并后外框应为 0..20，实际 %d..%d", out[0].x0, out[0].x1)
+	}
+}
+
+// 倾斜校正：同一条斜线上的字符块应被拉平到同一 y，输出不再保留倾斜。
+func TestSlantCorrectFlattensLine(t *testing.T) {
+	const inkH = 20
+	var blobs []reflowBlob
+	for k := 0; k < 10; k++ {
+		y := 100 + k*4 // 斜率 0.4px/px，明显倾斜
+		blobs = append(blobs, reflowBlob{x0: k * 20, y0: y, x1: k*20 + 16, y1: y + inkH, area: 200})
+	}
+	slantCorrectBlobs(blobs, inkH)
+	lo := (blobs[0].y0 + blobs[0].y1) / 2
+	hi := lo
+	for _, b := range blobs {
+		c := (b.y0 + b.y1) / 2
+		lo = min(lo, c)
+		hi = max(hi, c)
+	}
+	if hi-lo > 3 {
+		t.Fatalf("倾斜校正后各行中心仍相差 %d px，未拉平", hi-lo)
+	}
+}
+
+// 倾斜校正的保守性：块中心本来不在一条线上（残差大）时不应强行校正。
+func TestSlantCorrectSkipsScattered(t *testing.T) {
+	const inkH = 20
+	blobs := []reflowBlob{
+		{x0: 0, y0: 100, x1: 16, y1: 120, area: 200},
+		{x0: 20, y0: 60, x1: 36, y1: 80, area: 200},
+		{x0: 40, y0: 140, x1: 56, y1: 160, area: 200},
+		{x0: 60, y0: 40, x1: 76, y1: 60, area: 200},
+	}
+	orig := append([]reflowBlob(nil), blobs...)
+	slantCorrectBlobs(blobs, inkH)
+	for i := range blobs {
+		if blobs[i].y0 != orig[i].y0 {
+			t.Fatal("块中心散乱（残差超过半个字高）时不应做倾斜校正")
+		}
+	}
+}
+

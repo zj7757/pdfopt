@@ -563,22 +563,21 @@
             <label for="reflowEnabled">启用文字重排（字符提取 + 流式排版）</label>
             <span class="sw"><input type="checkbox" id="reflowEnabled"><i></i></span>
           </div>
-          <div class="desc">只抠字符位图、不做识别：按连通域把每个字符从扫描图里分离出来，再按真实字宽与给定字号、行间距、四边距重新流式排版；段首空两个字。一个源页可排成多页。</div>
-          <div class="row"><label title="每个字符输出时的目标高度（px）。0=自动，沿用源页字高；所有字符统一缩放到该高度，宽度按原字形等比缩放。">字号</label><input type="number" class="num" id="reflowFontSize" step="1" min="0" style="width:72px"><span class="unit">px</span></div>
+          <div class="desc">只抠字符位图、不做识别：按 OCR 的字符定位方法（行切分 → 倾斜校正 → 连通域 → 自适应聚类 → 偏旁吸附）把每个字符从扫描图里分离出来，再按真实字宽与给定字号、行间距重新流式排版；标点按全角占位、不落行首，段首空两个字。一个源页可排成多页。</div>
+          <div class="row"><label title="每个字符输出时的目标高度（px）。0=自动，沿用源页字高；所有字符按同一缩放系数缩放到该高度，宽度按原字形等比缩放。">字号</label><input type="number" class="num" id="reflowFontSize" step="1" min="0" style="width:72px"><span class="unit">px</span></div>
           <div class="row"><label title="相邻两行之间留出的空白（px）。行高 = 字号 + 行间距；0 表示两行紧贴。越大每页行数越少、页数越多。">行间距</label><input type="number" class="num" id="reflowLineGap" step="1" min="0" style="width:72px"><span class="unit">px</span></div>
-          <div class="row"><label title="输出页左侧留白（px）。">左边距</label><input type="number" class="num" id="reflowMarginLeft" step="1" style="width:72px"><span class="unit">px</span></div>
-          <div class="row"><label title="输出页右侧留白（px）。">右边距</label><input type="number" class="num" id="reflowMarginRight" step="1" style="width:72px"><span class="unit">px</span></div>
-          <div class="row"><label title="输出页上方留白（px）。">上边距</label><input type="number" class="num" id="reflowMarginTop" step="1" style="width:72px"><span class="unit">px</span></div>
-          <div class="row"><label title="输出页下方留白（px）。">下边距</label><input type="number" class="num" id="reflowMarginBottom" step="1" style="width:72px"><span class="unit">px</span></div>
           <div class="row"><label title="每段第一行空几个字（按字号换算宽度）。中文书刊常用 2；0=顶格。">段首缩进</label><input type="number" class="num" id="reflowIndentChars" step="1" min="0" max="8" style="width:72px"><span class="unit">字</span></div>
           <div class="hint info" style="margin:2px 0 6px">
             <b>字号 / 行间距 / 段首缩进</b>：字号决定每个字符多大；行间距决定两行之间留多少白，<b>行高 = 字号 + 行间距</b>；段首缩进按字号换算宽度，2 字 = 2 × 字号。
           </div>
           <div class="hint info" style="margin:2px 0 6px">
-            <b>流式排版</b>：字符按原段落串成一条连续字流，每个字符保留自己的真实宽度（中文近方块、西文半角、数字窄体），累加宽度填满一行才换行，<b>不拉伸字距</b>。所以中文行整齐，西文与数字也不会被塞进等宽方框。
+            <b>页内边距不在这里设</b>：重排直接铺满目标画布，白边由第 6/7 步的自动裁剪与手动切边负责，避免两处重复留白。
           </div>
           <div class="hint info" style="margin:2px 0 6px">
-            <b>内部自动策略</b>（已不需要手动设置）：源页单/双栏自动识别、输出固定单栏；插图与表格整块保留不拆字；分页自动进行，超出上限才截断。
+            <b>流式排版</b>：字符按原段落串成一条连续字流，每个字符保留自己的真实宽度（中文近方块、西文半角、数字窄体），累加宽度填满一行才换行，<b>不拉伸字距</b>。中文标点按全角占位并对行首标点做避头尾处理。
+          </div>
+          <div class="hint info" style="margin:2px 0 6px">
+            <b>内部自动策略</b>（已不需要手动设置）：源页单/双栏自动识别、输出固定单栏；偏旁与部首自动吸附回原字；插图与表格整块保留不拆字；分页自动进行，超出上限才截断。
           </div>
           <div class="crophint" id="reflowHint">—</div>
           <div class="hint info" id="hintReflow">—</div>
@@ -795,12 +794,11 @@ const RANGES = ['gamma','blackPoint','whitePoint','darken','binarizeThresh','ada
 const CHECKS = ['levelsEnabled','binarize','inkGuard','boldEnabled','cropEnabled','fitEnabled',
   'coverPassthrough','coverKeepOriginalSize','deskewEnabled','deskewKeepSize','deskewCover',
   'reflowEnabled'];
-// 文字重排只保留字号、行间距、四边距、段首缩进；分栏、排版模式、缩放、字距、
-// 墨迹阈值、页数上限、插图开关全部收进内部策略，不再出现在界面上。
+// 文字重排只保留字号、行间距、段首缩进；页内边距交给切边节点，
+// 分栏、排版模式、缩放、字距、墨迹阈值、页数上限、插图开关全部收进内部策略。
 const OTHERS = ['binarizeMethod','targetW','targetH','outputDPI','dpi',
   'deskewMode','deskewPageMode','deskewAngle','deskewAngleOdd','deskewAngleEven',
   'reflowFontSize','reflowLineGap',
-  'reflowMarginLeft','reflowMarginRight','reflowMarginTop','reflowMarginBottom',
   'reflowIndentChars'];
 const SELECT_KEYS = ['binarizeMethod','deskewMode','deskewPageMode'];
 const MARGIN_KEYS = ['left','top','right','bottom'];
@@ -847,10 +845,6 @@ function uiFromCfg(c){
   c.reflowEnabled      = !!c.reflowEnabled;
   c.reflowFontSize     = c.reflowFontSize===undefined ? 0 : Math.max(0, parseFloat(c.reflowFontSize)||0);
   c.reflowLineGap      = c.reflowLineGap===undefined ? 10 : Math.max(0, parseFloat(c.reflowLineGap)||0);
-  c.reflowMarginLeft   = c.reflowMarginLeft===undefined ? 72 : Math.max(0, parseFloat(c.reflowMarginLeft)||0);
-  c.reflowMarginRight  = c.reflowMarginRight===undefined ? 72 : Math.max(0, parseFloat(c.reflowMarginRight)||0);
-  c.reflowMarginTop    = c.reflowMarginTop===undefined ? 84 : Math.max(0, parseFloat(c.reflowMarginTop)||0);
-  c.reflowMarginBottom = c.reflowMarginBottom===undefined ? 84 : Math.max(0, parseFloat(c.reflowMarginBottom)||0);
   c.reflowIndentChars  = c.reflowIndentChars===undefined ? 2 : Math.max(0, Math.min(8, parseInt(c.reflowIndentChars)||0));
   RANGES.forEach(k => { if(c[k]!==undefined){ $(k).value=c[k]; $(k+'_n').value=c[k]; }});
   CHECKS.forEach(k => { if(c[k]!==undefined) $(k).checked=c[k]; });
@@ -1127,10 +1121,9 @@ function computeAvailability(s){
   });
   set('btnMirror', s.manualOn, '手动切边未启用，镜像出的边距不参与运算');
 
-  // 9 文字重排：整体关时字号/行间距/四边距/段首缩进全部禁用。
-  // 分栏、排版模式、缩放、字距等已收进内部策略，不再有可禁用的控件。
-  set(['reflowFontSize','reflowLineGap','reflowIndentChars',
-       'reflowMarginLeft','reflowMarginRight','reflowMarginTop','reflowMarginBottom'],
+  // 9 文字重排：整体关时字号/行间距/段首缩进全部禁用。
+  // 页内边距改由切边节点负责，分栏/排版模式/缩放/字距等已收进内部策略。
+  set(['reflowFontSize','reflowLineGap','reflowIndentChars'],
       s.reflowOn, '「启用文字重排」关闭，全部重排参数不参与运算');
 
   // 10 页面适配
@@ -1468,6 +1461,8 @@ async function fetchImg(mode, sub){
       scale:   parseFloat(r.headers.get('X-Reflow-Scale'))||0,
       cols:    parseInt(r.headers.get('X-Reflow-Source-Columns'))||0,
       glyphs:  parseInt(r.headers.get('X-Reflow-Glyphs'))||0,
+      puncts:  parseInt(r.headers.get('X-Reflow-Puncts'))||0,
+      attached:parseInt(r.headers.get('X-Reflow-Attached'))||0,
       paras:   parseInt(r.headers.get('X-Reflow-Paragraphs'))||0
     }};
 }
@@ -1567,7 +1562,10 @@ function updateReflowHint(){
   if(!OPENED || !LAST_REFLOW){ el.textContent='加载 PDF 并开启重排后显示实际页数'; return; }
   if(!LAST_REFLOW.applied){ el.textContent='当前页未触发重排（关闭中，或无可识别文字行）'; return; }
   const fsz = Math.round(n($('reflowFontSize').value));
-  el.textContent='本源页提取 '+(LAST_REFLOW.glyphs||0)+' 个字符 · 识别 '+(LAST_REFLOW.paras||0)+' 段 · 排成 '+SUBTOTAL+
+  const pt = LAST_REFLOW.puncts||0, at = LAST_REFLOW.attached||0;
+  el.textContent='本源页提取 '+(LAST_REFLOW.glyphs||0)+' 个字符'+(pt?'（含 '+pt+' 个标点）':'')+
+    (at?' · 偏旁吸附 '+at+' 处':'')+
+    ' · 识别 '+(LAST_REFLOW.paras||0)+' 段 · 排成 '+SUBTOTAL+
     ' 页 · 源栏 '+(LAST_REFLOW.cols||'自动')+' · 字号 '+(fsz>0?fsz+'px':'自动')+
     ' · 行间距 '+Math.round(n($('reflowLineGap').value))+'px'+(SUBTOTAL>1?'（用「重排页 ‹ ›」逐页查看）':'');
 }
