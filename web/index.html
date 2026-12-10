@@ -753,6 +753,10 @@
 
 <script>
 const $ = id => document.getElementById(id);
+// 数值框取值。必须定义在顶层：提示更新（updateReflowHint 等）也要用它，
+// 之前它只是 readState() 的局部函数，外部函数一调用就抛 ReferenceError，
+// 而 refresh 的 catch 会把这个错静默吞掉，表现为「提示文案永远不更新」。
+const n = v => parseFloat(v) || 0;
 let CFG = null, PAGE = 0, TOTAL = 0, OPENED = false, DEFAULT_OUT = '';
 let ZOOM = 1, VIEW = 'split', SPLIT = 0.5, jobId = null, pollTimer = null;
 let debounceTimer = null, reqSeq = 0, naturalW = 0, naturalH = 0, outW = 0, outH = 0;
@@ -1037,9 +1041,9 @@ $('btnFlowReset').onclick=()=>{ ORDER=DEFAULT_ORDER.slice(); applyOrderChange();
 function updateCropHint(){
   const unit = $('manualCropUnit').value==='percent' ? '%' : 'px';
   if(!OPENED){ $('cropHint').textContent = '单位 '+unit+' · 加载 PDF 后可查看当前页所属分组'; return; }
-  const n = PAGE+1, parity = (n%2===1) ? '奇数页' : '偶数页';
+  const pageNo = PAGE+1, parity = (pageNo%2===1) ? '奇数页' : '偶数页';
   const group = $('manualCropPageMode').value==='oddEven' ? '「'+parity+'」参数' : '「所有页统一」参数';
-  $('cropHint').textContent = '当前预览：第 '+n+' 页（'+parity+'）· 使用 '+group+' · 单位 '+unit;
+  $('cropHint').textContent = '当前预览：第 '+pageNo+' 页（'+parity+'）· 使用 '+group+' · 单位 '+unit;
 }
 // 纠偏状态：显示的是预览响应头带回的「管线里真正施加的角度」，不是另算一套
 function fmtAngle(v){ return (v>=0?'+':'')+v.toFixed(2)+'°'; }
@@ -1097,7 +1101,6 @@ function syncGroups(){
 // 用像素对比反向验证「被判定为不生效的参数确实不改变输出」。
 // 这里只改控件是否可操作，不修改任何参数值，因此预览/导出仍逐像素一致。
 function readState(){
-  const n = v => parseFloat(v)||0;
   return {
     opened: OPENED,
     coverOn: $('coverPassthrough').checked,
@@ -1423,8 +1426,8 @@ function updateHints(){
 
 // 与后端 Config.isCoverPage 保持同一判定（PAGE 为 0-based）
 function isCoverPage(){
-  const n = Math.max(1, Math.min(50, Math.round(parseFloat($('coverPageCount').value)||1)));
-  return OPENED && $('coverPassthrough').checked && (PAGE+1) <= n;
+  const coverN = Math.max(1, Math.min(50, Math.round(n($('coverPageCount').value))||1));
+  return OPENED && $('coverPassthrough').checked && (PAGE+1) <= coverN;
 }
 RANGES.forEach(k=>{
   $(k).addEventListener('input', ()=>{ $(k+'_n').value=$(k).value; onChange(); });
@@ -1656,6 +1659,9 @@ async function refresh(){
     updateSubPager();
     updateCropHint();
     updateDeskewHint();
+    // 抗卷曲提示只在勾选开关时刷新过，翻页/调参后仍是上一页的「第 N 页」，
+    // 会让人以为这一页也识别了同样多的行；refresh 里必须一并更新。
+    updateDewarpHint();
     updateReflowHint();
     updateHints();
   }catch(err){

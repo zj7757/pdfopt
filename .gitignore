@@ -8,6 +8,8 @@ outputs/
 *.png
 *.jpg
 *.jpeg
+# README 里的功能截图要入库
+!docs/screenshots/*.png
 
 # Go 临时文件
 *.test
