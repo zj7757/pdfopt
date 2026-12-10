@@ -55,6 +55,14 @@
   /* 开关关闭：整组只做轻微底纹/虚线区分，不再整体降透明度，
      否则「为何不可用」的提示文字也会跟着看不清；具体控件由 disabled 精确表达。 */
   .group.off{background:#f7f8fa;border-style:dashed}
+  /* 节点内部的子段：几何校正 = 6a 抗卷曲 + 6b 页面纠偏，各自独立开关 */
+  .subsec{border:1px solid var(--line2);border-radius:8px;padding:9px 10px 4px;
+    margin:10px 0 0;background:#fff}
+  .subsec.off{background:#f7f8fa;border-style:dashed}
+  .subsec-head{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+  .subsec-head label{font-weight:600;font-size:12.5px;flex:1;cursor:pointer}
+  .subsec-head .state{flex:none}
+  .subsec .desc{margin:-2px 0 8px}
   .group-head{display:flex;align-items:center;gap:8px;margin-bottom:8px}
   .group-head label{font-weight:600;font-size:13px;flex:1;cursor:pointer}
   .desc{font-size:11px;color:var(--muted);margin:-4px 0 9px;line-height:1.45}
@@ -344,13 +352,13 @@
             <label for="coverPassthrough">0 · 首页封面不处理<span class="state" id="st-cover">—</span></label>
             <span class="sw"><input type="checkbox" id="coverPassthrough"><i></i></span>
           </div>
-          <div class="desc">封面/扉页常为彩色或深底，二值化会压成整块黑。开启后前 N 页<b>保留原始彩色</b>，跳过第 1~8 步（灰度化、增强、二值化、加粗、纠偏、切边全部不执行；除非单独勾选「封面直通页也纠偏」）。</div>
+          <div class="desc">封面/扉页常为彩色或深底，二值化会压成整块黑。开启后前 N 页<b>保留原始彩色</b>，跳过第 1~7 步（灰度化、增强、二值化、加粗、几何校正、切边全部不执行；除非单独勾选「封面直通页也纠偏」）。</div>
           <div class="row" id="rowCoverCount"><label>前 N 页</label><input type="number" class="num" id="coverPageCount" min="1" max="50" step="1" style="width:52px"><span class="unit" style="width:auto;color:var(--muted);font-size:11px">从 PDF 第 1 页起</span></div>
           <div class="group-head" style="margin-top:10px;margin-bottom:2px">
             <label for="coverKeepOriginalSize" style="font-size:12px;font-weight:500">封面保持原始尺寸</label>
             <span class="sw"><input type="checkbox" id="coverKeepOriginalSize"><i></i></span>
           </div>
-          <div class="desc" style="margin:0 0 6px">勾选后连第 11 步页面适配也跳过，PDF 中该页尺寸随原图，可能与正文页不同。</div>
+          <div class="desc" style="margin:0 0 6px">勾选后连第 10 步页面适配也跳过，PDF 中该页尺寸随原图，可能与正文页不同。</div>
           <div class="hint info" id="hintCover">未启用：全部页面走同一条处理管线。</div>
         </div>
       </div>
@@ -426,21 +434,31 @@
           </div>
           <div class="desc">对黑色笔画做形态学膨胀，在第 3 步二值化、第 4 步去噪之后执行。</div>
           <div class="row"><label>膨胀半径</label><input type="range" id="boldRadius" min="1" max="3" step="1"><input type="number" class="num" id="boldRadius_n"></div>
-          <div class="hint info" id="hintBold">加粗会扩大内容包围盒，直接影响第 8 步自动切边的边界。</div>
+          <div class="hint info" id="hintBold">加粗会扩大内容包围盒，直接影响第 7 步自动切边的边界。</div>
         </div>
       </div>
 
       <div class="flow-arrow"><span>灰度已定 · 接下来改变页面尺寸</span><b>↓</b></div>
 
       <div class="stage-box b">
-        <div class="stage-head"><span class="stage-tag">阶段 B</span><b>几何调整</b><small>6–11 · 抗卷曲、转正、裁切、重排与适配</small></div>
+        <div class="stage-head"><span class="stage-tag">阶段 B</span><b>几何调整</b><small>6–11 · 几何校正、裁切、重排与适配</small></div>
 
-        <h3>6 · 抗卷曲（页面上下的弯曲）<span class="state" id="st-dewarp">—</span></h3>
-        <div class="group" id="g-dewarp">
-          <div class="group-head">
-            <label for="dewarpEnabled">启用抗卷曲</label>
-            <span class="sw"><input type="checkbox" id="dewarpEnabled"><i></i></span>
-          </div>
+        <h3>6 · 几何校正（拉平 + 转正）<span class="state" id="st-geom">—</span></h3>
+        <div class="group" id="g-geom">
+          <div class="desc">抗卷曲与页面纠偏合并为同一个节点。两者都是「把扫描变形还原」的几何变换，输入输出语义相同，而且顺序有物理约束：倾斜角检测靠「文字行投影是否锐利」，行本身弯着会把投影峰抹平、让检测角偏小，所以默认<b>先拉平行、再转正页面</b>。两段各有独立开关，互不影响。</div>
+          <div class="row"><label title="默认先抗卷曲后纠偏。反序时倾斜角在弯曲的行上检测，角度会偏小、纠偏不足，仅供试验。">执行顺序</label>
+            <select id="geometryOrder" style="flex:1;width:auto">
+              <option value="dewarpFirst">先抗卷曲 → 后纠偏（推荐）</option>
+              <option value="deskewFirst">先纠偏 → 后抗卷曲（试验）</option>
+            </select></div>
+          <div class="hint info" id="hintGeomOrder" style="margin:6px 0 0">默认顺序：先把每行拉平，再测倾斜角，检测最准。</div>
+
+          <div class="subsec" id="g-dewarp">
+            <div class="subsec-head">
+              <label for="dewarpEnabled">6a · 抗卷曲（页面上下的弯曲）</label>
+              <span class="state" id="st-dewarp">—</span>
+              <span class="sw"><input type="checkbox" id="dewarpEnabled"><i></i></span>
+            </div>
           <div class="desc">扫描时书页没压平、装订处向上翘起，会让文字行呈弧形、上下不平，靠近订口的字被纵向压扁。本步按文字行建立「行网格」，把每行拉平、行距拉匀；<b>只做纵向重映射</b>，横向不重采样，所以页面尺寸不变、笔画也不会被横向拉扯模糊。</div>
           <div class="row"><label title="校正强度百分比。100 = 完全按检测到的弯曲量校正；调小更保守（残留一点弯曲），调大可过校正。0 = 不校正。">校正强度</label><input type="range" id="dewarpStrength" min="0" max="200" step="5"><input type="number" class="num" id="dewarpStrength_n" step="5"><span class="unit" style="width:auto">%</span></div>
           <div class="row"><label title="行中心曲线的平滑半径（px）。0 = 自动（页宽/25）。越大越只纠正整体弯曲、忽略局部起伏；越小越贴合局部波浪，但容易被笔画分布带偏。">曲线平滑</label><input type="range" id="dewarpSmooth" min="0" max="200" step="2"><input type="number" class="num" id="dewarpSmooth_n" step="2"><span class="unit" style="width:auto">px</span></div>
@@ -450,19 +468,16 @@
             <span class="sw"><input type="checkbox" id="dewarpEqualize"><i></i></span>
           </div>
           <div class="desc" style="margin:0 0 6px">关闭：只把每行拉平，保留原始行距。打开：按全页中位行距重排各行位置，订口处被压扁的字会恢复高度、全页行距一致。</div>
-          <div class="hint info" style="margin:2px 0 6px">
-            <b>为什么要排在纠偏之前</b>：倾斜角检测靠「文字行投影是否锐利」，行本身是弯的会把投影峰抹平、让检测角偏小；先把行拉平再测角度才准。本步只改纵向位置，不旋转、不缩放，所以不会与纠偏重复。
-          </div>
           <div class="crophint" id="dewarpHint">加载 PDF 后可查看当前页识别到的文字行与弯曲幅度</div>
-        </div>
-
-        <h3>7 · 页面纠偏（倾斜校正）<span class="state" id="st-deskew">—</span></h3>
-        <div class="group" id="g-deskew">
-          <div class="group-head">
-            <label for="deskewEnabled">启用页面纠偏</label>
-            <span class="sw"><input type="checkbox" id="deskewEnabled"><i></i></span>
           </div>
-          <div class="desc">逐页检测文字行/文字列的倾斜角并旋转校正。排在所有切边之前，旋转产生的白色三角区交给第 8 步自动切边去掉；白底填充，不丢四角内容。</div>
+
+          <div class="subsec" id="g-deskew">
+            <div class="subsec-head">
+              <label for="deskewEnabled">6b · 页面纠偏（倾斜校正）</label>
+              <span class="state" id="st-deskew">—</span>
+              <span class="sw"><input type="checkbox" id="deskewEnabled"><i></i></span>
+            </div>
+          <div class="desc">逐页检测文字行/文字列的倾斜角并旋转校正。排在所有切边之前，旋转产生的白色三角区交给第 7 步自动切边去掉；白底填充，不丢四角内容。</div>
           <div class="row"><label>模式</label>
             <select id="deskewMode" style="flex:1;width:auto">
               <option value="auto">自动检测（逐页）</option>
@@ -484,7 +499,7 @@
             <label for="deskewKeepSize" style="font-size:12px;font-weight:500">保持原尺寸（可能裁掉四角）</label>
             <span class="sw"><input type="checkbox" id="deskewKeepSize"><i></i></span>
           </div>
-          <div class="desc" style="margin:0 0 6px">默认关闭：按旋转外接矩形扩展画布，不裁掉任何内容；页面会略变大，通常由第 11 步统一尺寸。</div>
+          <div class="desc" style="margin:0 0 6px">默认关闭：按旋转外接矩形扩展画布，不裁掉任何内容；页面会略变大，通常由第 10 步统一尺寸。</div>
           <div class="group-head" style="margin-top:10px;margin-bottom:2px">
             <label for="deskewCover" style="font-size:12px;font-weight:500">封面直通页也纠偏</label>
             <span class="sw"><input type="checkbox" id="deskewCover"><i></i></span>
@@ -499,10 +514,11 @@
           <div class="desc" id="deskewMsg" style="margin:7px 0 0;min-height:15px"></div>
           <div class="hint info" id="hintDeskew">自动模式逐页检测，手动角度不参与运算。</div>
           <div class="hint">角度符号：<b>正值 = 逆时针旋转</b>（把右侧偏低的行抬平），负值 = 顺时针。开启第 3 步二值化时，旋转插值产生的灰边会自动重二值化，输出仍是纯黑白。</div>
+          </div>
         </div>
         <div class="step-arrow"></div>
 
-        <h3>8 · 自动切边（去白边）<span class="state" id="st-crop">—</span></h3>
+        <h3>7 · 自动切边（去白边）<span class="state" id="st-crop">—</span></h3>
         <div class="group" id="g-crop">
           <div class="group-head">
             <label for="cropEnabled">启用自动切边</label>
@@ -512,11 +528,11 @@
           <div class="row"><label>内容阈值</label><input type="range" id="cropThreshold" min="60" max="254" step="1"><input type="number" class="num" id="cropThreshold_n"></div>
           <div class="row"><label>保留边距</label><input type="range" id="cropPadding" min="0" max="120" step="2"><input type="number" class="num" id="cropPadding_n"></div>
           <div class="row"><label>最小像素</label><input type="range" id="cropMinPixels" min="1" max="100" step="1"><input type="number" class="num" id="cropMinPixels_n"></div>
-          <div class="hint info" id="hintCrop">投影基于第 7 步纠偏后的图像；二值化、加粗、印章与旋转白角都会改变边界。</div>
+          <div class="hint info" id="hintCrop">投影基于第 6 步几何校正后的图像；二值化、加粗、印章与旋转白角都会改变边界。</div>
         </div>
         <div class="step-arrow"></div>
 
-        <h3>9 · 手动切边（可区分奇偶页）<span class="state" id="st-manual">—</span></h3>
+        <h3>8 · 手动切边（可区分奇偶页）<span class="state" id="st-manual">—</span></h3>
         <div class="group" id="g-manual">
           <div class="group-head">
             <label for="manualCropEnabled">启用手动切边</label>
@@ -574,11 +590,11 @@
             <button class="chip" id="btnMirror">奇数页左右镜像 → 偶数页</button>
           </div>
           <div class="desc" id="suggestMsg" style="margin:7px 0 0;min-height:15px"></div>
-          <div class="hint info" id="hintManual">手动数值相对第 8 步裁剪后的页面；「自动填入」给出的是相对第 7 步纠偏后页面的值，因此会自动关闭第 8 步，二者不要同时用。百分比按当前页宽高换算。</div>
+          <div class="hint info" id="hintManual">手动数值相对第 7 步裁剪后的页面；「自动填入」给出的是相对第 6 步几何校正后页面的值，因此会自动关闭第 7 步，二者不要同时用。百分比按当前页宽高换算。</div>
         </div>
         <div class="step-arrow"></div>
 
-        <h3>10 · 文字重排<span class="state" id="st-reflow">—</span></h3>
+        <h3>9 · 文字重排<span class="state" id="st-reflow">—</span></h3>
         <div class="group" id="g-reflow">
           <div class="group-head">
             <label for="reflowEnabled">启用文字重排（字符提取 + 流式排版）</label>
@@ -606,7 +622,7 @@
         </div>
         <div class="step-arrow"></div>
 
-        <h3>11 · 页面适配<span class="state" id="st-fit">—</span></h3>
+        <h3>10 · 页面适配<span class="state" id="st-fit">—</span></h3>
         <div class="group" id="g-fit">
           <div class="group-head">
             <label for="fitEnabled">缩放到目标尺寸</label>
@@ -626,12 +642,12 @@
 
       <div class="stage-box c">
         <div class="stage-head"><span class="stage-tag">阶段 C</span><b>编码输出</b><small>12 · 不改任何像素</small></div>
-        <h3>12 · 输出编码<span class="state" id="st-enc">—</span></h3>
+        <h3>11 · 输出编码<span class="state" id="st-enc">—</span></h3>
         <div class="group" id="g-enc">
           <div class="row"><label>质量</label><input type="range" id="jpegQuality" min="30" max="100" step="1"><input type="number" class="num" id="jpegQuality_n"></div>
           <div class="row"><label>输出 DPI</label><input type="number" class="num" id="outputDPI" style="width:72px"><span class="unit">dpi</span></div>
           <div class="hint info" id="hintEnc">质量 100 = 无损；低于 100 = JPEG 有损。</div>
-          <div class="hint">输出 DPI 只换算 PDF 的 MediaBox（pt = 像素 × 72 / DPI），与第 11 步是否缩放无关，也不改变像素；它放在这里是因为属于写出阶段。</div>
+          <div class="hint">输出 DPI 只换算 PDF 的 MediaBox（pt = 像素 × 72 / DPI），与第 10 步是否缩放无关，也不改变像素；它放在这里是因为属于写出阶段。</div>
         </div>
       </div>
 
@@ -749,13 +765,12 @@ const FALLBACK_NODES = [
   {id:'binarize',name:'3 · 黑白二值化',stage:'pixel'},
   {id:'despeckle',name:'4 · 去噪',stage:'pixel'},
   {id:'bold',name:'5 · 笔画加粗',stage:'pixel'},
-  {id:'dewarp',name:'6 · 抗卷曲',stage:'geometry'},
-  {id:'deskew',name:'7 · 页面纠偏',stage:'geometry'},
-  {id:'autoCrop',name:'8 · 自动切边',stage:'geometry'},
-  {id:'manualCrop',name:'9 · 手动切边',stage:'geometry'},
-  {id:'reflow',name:'10 · 文字重排',stage:'geometry'},
-  {id:'fit',name:'11 · 页面适配',stage:'geometry'},
-  {id:'encode',name:'12 · 输出编码',stage:'output',fixed:true}
+  {id:'geometry',name:'6 · 几何校正',stage:'geometry'},
+  {id:'autoCrop',name:'7 · 自动切边',stage:'geometry'},
+  {id:'manualCrop',name:'8 · 手动切边',stage:'geometry'},
+  {id:'reflow',name:'9 · 文字重排',stage:'geometry'},
+  {id:'fit',name:'10 · 页面适配',stage:'geometry'},
+  {id:'encode',name:'11 · 输出编码',stage:'output',fixed:true}
 ];
 const FALLBACK_ORDER = FALLBACK_NODES.map(n=>n.id);
 
@@ -766,7 +781,7 @@ const NODE_STYLE = {
   binarize:   {icon:'ic-binarize',   c1:'#566273', c2:'#252c38'},
   despeckle:  {icon:'ic-despeckle',  c1:'#3fc9b2', c2:'#128a75'},
   bold:       {icon:'ic-bold',       c1:'#f2916c', c2:'#d25430'},
-  deskew:     {icon:'ic-deskew',     c1:'#52b2eb', c2:'#1b7cba'},
+  geometry:   {icon:'ic-deskew',     c1:'#52b2eb', c2:'#1b7cba'},
   autoCrop:   {icon:'ic-crop',       c1:'#5fc987', c2:'#26864a'},
   manualCrop: {icon:'ic-ruler',      c1:'#edb54d', c2:'#bf7d13'},
   reflow:     {icon:'ic-reflow',     c1:'#ec6a8c', c2:'#c12f5c'},
@@ -776,10 +791,13 @@ const NODE_STYLE = {
 function nodeStyle(id){ return NODE_STYLE[id] || NODE_STYLE.gamma; }
 
 /* ORDER-BEGIN —— 纯函数，便于 Node 侧脱离 DOM 回归测试 */
+// 旧配置把抗卷曲与纠偏存成两个独立节点，合并后统一折叠到 geometry
+const LEGACY_NODES = {dewarp:'geometry', deskew:'geometry'};
 function normalizeOrder(input){
   const known = NODES.length ? NODES.map(n=>n.id) : FALLBACK_ORDER;
   const seen = {}, out = [];
-  (Array.isArray(input) ? input : []).forEach(id=>{
+  (Array.isArray(input) ? input : []).forEach(raw=>{
+    const id = LEGACY_NODES[raw] || raw;
     if(id==='encode' || known.indexOf(id)<0 || seen[id]) return;
     seen[id]=1; out.push(id);
   });
@@ -820,11 +838,11 @@ const CHECKS = ['levelsEnabled','binarize','inkGuard','boldEnabled','cropEnabled
   'reflowEnabled'];
 // 文字重排只保留字号、行间距、段首缩进；页内边距交给切边节点，
 // 分栏、排版模式、缩放、字距、墨迹阈值、页数上限、插图开关全部收进内部策略。
-const OTHERS = ['binarizeMethod','targetW','targetH','outputDPI','dpi',
+const OTHERS = ['binarizeMethod','targetW','targetH','outputDPI','dpi','geometryOrder',
   'deskewMode','deskewPageMode','deskewAngle','deskewAngleOdd','deskewAngleEven',
   'reflowFontSize','reflowLineGap',
   'reflowIndentChars'];
-const SELECT_KEYS = ['binarizeMethod','deskewMode','deskewPageMode'];
+const SELECT_KEYS = ['binarizeMethod','deskewMode','deskewPageMode','geometryOrder'];
 const MARGIN_KEYS = ['left','top','right','bottom'];
 const MARGIN_GROUPS = ['manualCropAll','manualCropOdd','manualCropEven'];
 
@@ -852,6 +870,8 @@ function uiFromCfg(c){
   if(!DEFAULT_ORDER.length) DEFAULT_ORDER = FALLBACK_ORDER.slice();
   ORDER = normalizeOrder(c.pipeline);
   renderFlow();
+  // 几何校正节点内部顺序：默认先抗卷曲后纠偏（行弯着会把投影峰抹平、角度测偏）
+  c.geometryOrder = (c.geometryOrder==='deskewFirst') ? 'deskewFirst' : 'dewarpFirst';
   // 旧配置/旧预设可能没有抗卷曲字段，先补安全默认值（关闭），行为与旧版一致
   c.dewarpEnabled  = !!c.dewarpEnabled;
   c.dewarpStrength = c.dewarpStrength===undefined ? 100 : Math.max(0, Math.min(200, parseFloat(c.dewarpStrength)||0));
@@ -978,7 +998,7 @@ function renderFlow(){
   updateFlowStates();
 }
 const FLOW_STATE_SRC = {gamma:'st-gamma', levels:'st-levels', binarize:'st-bin',
-  despeckle:'st-despeckle', bold:'st-bold', dewarp:'st-dewarp', deskew:'st-deskew', autoCrop:'st-crop',
+  despeckle:'st-despeckle', bold:'st-bold', geometry:'st-geom', autoCrop:'st-crop',
   manualCrop:'st-manual', reflow:'st-reflow', fit:'st-fit', encode:'st-enc'};
 function updateFlowStates(){
   ORDER.forEach((id,i)=>{
@@ -1017,7 +1037,7 @@ function fmtAngle(v){ return (v>=0?'+':'')+v.toFixed(2)+'°'; }
 function confLabel(v){ return v>=0.6?'高':(v>=0.3?'中':'低'); }
 function updateDeskewHint(){
   if(!OPENED){ $('deskewHint').textContent = '加载 PDF 后可检测当前页倾斜角'; return; }
-  if(!$('deskewEnabled').checked){ $('deskewHint').textContent = '第 7 步纠偏未启用，页面保持原方向'; return; }
+  if(!$('deskewEnabled').checked){ $('deskewHint').textContent = '第 6 步几何校正的纠偏未启用，页面保持原方向'; return; }
   const d = LAST_DESKEW;
   if(!d){ $('deskewHint').textContent = '第 '+(PAGE+1)+' 页：等待预览结果…'; return; }
   const det = $('deskewMode').value==='manual' ? '手动固定角' : '检测 '+fmtAngle(d.detected);
@@ -1029,7 +1049,7 @@ function updateDeskewHint(){
 function updateDewarpHint(){
   const el=$('dewarpHint'); if(!el) return;
   if(!OPENED){ el.textContent = '加载 PDF 后可查看当前页识别到的文字行与弯曲幅度'; return; }
-  if(!$('dewarpEnabled').checked){ el.textContent = '第 6 步抗卷曲未启用，页面保持原样'; return; }
+  if(!$('dewarpEnabled').checked){ el.textContent = '第 6 步几何校正的抗卷曲未启用，页面保持原样'; return; }
   const d = LAST_DEWARP;
   if(!d){ el.textContent = '第 '+(PAGE+1)+' 页：等待预览结果…'; return; }
   if(!d.applied){
@@ -1045,6 +1065,10 @@ function syncGroups(){
     cropEnabled:'g-crop',manualCropEnabled:'g-manual',reflowEnabled:'g-reflow',fitEnabled:'g-fit',
     coverPassthrough:'g-cover',dewarpEnabled:'g-dewarp',deskewEnabled:'g-deskew'};
   Object.entries(map).forEach(([k,g]) => $(g).classList.toggle('off', !$(k).checked));
+  const gord = $('geometryOrder');
+  if(gord && $('hintGeomOrder')) $('hintGeomOrder').textContent = gord.value==='deskewFirst'
+    ? '反序执行：倾斜角在弯曲的行上检测，角度会偏小、纠偏通常不足。仅用于对比试验。'
+    : '默认顺序：先把每行拉平，再测倾斜角，检测最准。';
   const split = $('manualCropPageMode').value === 'oddEven';
   $('grpAll').style.display  = split ? 'none' : 'block';
   $('grpOdd').style.display  = split ? 'block' : 'none';
@@ -1119,7 +1143,7 @@ function computeAvailability(s){
   // 0 封面直通：关时没有直通页；页面适配也关时「保持原始尺寸」不产生差别
   set('coverPageCount', s.coverOn, '「首页封面不处理」未启用，没有封面直通页');
   set('coverKeepOriginalSize', s.coverOn && s.fitOn,
-      s.coverOn ? '第 11 步页面适配未启用，封面本来就不会缩放，此开关不产生差别'
+      s.coverOn ? '第 10 步页面适配未启用，封面本来就不会缩放，此开关不产生差别'
                 : '仅在启用「首页封面不处理」时有意义');
 
   // 1 伽马：无开关，γ=1 只是不改变像素，滑块必须保持可调
@@ -1239,6 +1263,11 @@ function updateStates(s){
   if(s.coverPage) setState('st-bold','本页跳过','skip');
   else setState('st-bold', s.boldOn ? '生效 · 半径 '+s.boldRadius : '已关闭', s.boldOn ? 'on' : 'off');
   const modeName = {auto:'自动检测',manual:'固定角度',autoManual:'自动+微调'}[s.dkMode] || s.dkMode;
+  // 外层「几何校正」徽标汇总两段：两段都关=已关闭，都开=生效中，只开一段=部分
+  if(!s.dwOn && !s.dkOn) setState('st-geom','已关闭','off');
+  else if(s.dwOn && s.dkOn) setState('st-geom','拉平 + 转正','on');
+  else if(s.dwOn) setState('st-geom','仅抗卷曲','part');
+  else setState('st-geom','仅纠偏','part');
   if(!s.dwOn) setState('st-dewarp','已关闭','off');
   else if(s.coverPage) setState('st-dewarp','本页跳过','skip');
   else setState('st-dewarp','生效 · 强度 '+Math.round(s.dwStrength)+'%','on');
@@ -1313,17 +1342,17 @@ function updateHints(){
       ? '【本页跳过】当前是封面直通页，1~8 步全部不执行；本开关仍作用于其它页，参数保持可调。'
       : !binOn
         ? '【生效 · 灰度模式】在 256 级灰度图上膨胀，笔画变粗但边缘发灰，建议配合第 3 步二值化。半径越大越粗，也会放大第 4 步去噪后残留的噪点。'
-        : '【生效 · 二值模式】在纯黑白图上膨胀，效果最干净。半径越大笔画越粗；会扩大内容包围盒并直接影响第 8 步自动切边，第 10 步重排/第 11 步缩放插值还会重新引入灰边。';
+        : '【生效 · 二值模式】在纯黑白图上膨胀，效果最干净。半径越大笔画越粗；会扩大内容包围盒并直接影响第 7 步自动切边，第 9 步重排/第 10 步缩放插值还会重新引入灰边。';
 
   const cropOn=s.cropOn, manualOn=s.manualOn;
   $('hintCrop').textContent = !cropOn
-    ? '【已关闭】内容阈值/保留边距/最小像素已禁用，页面保持原尺寸；若只用第 9 步手动切边，数值即相对第 7 步纠偏后的页面。'
+    ? '【已关闭】内容阈值/保留边距/最小像素已禁用，页面保持原尺寸；若只用第 8 步手动切边，数值即相对第 6 步几何校正后的页面。'
     : (manualOn
-        ? '【生效中 · 与第 9 步叠加】默认先自动切边后手动切边（可在上方流程卡片调整），手动数值相对前一个切边节点的输出；「一键自动填入」会关闭本步骤以防重复裁切。'
-        : '【生效中】按行/列投影定位正文边界。输入是第 7 步纠偏后的图像；二值化、加粗、旋转白角都会改变边界。');
+        ? '【生效中 · 与第 8 步叠加】默认先自动切边后手动切边（可在上方流程卡片调整），手动数值相对前一个切边节点的输出；「一键自动填入」会关闭本步骤以防重复裁切。'
+        : '【生效中】按行/列投影定位正文边界。输入是第 6 步几何校正后的图像；二值化、加粗、旋转白角都会改变边界。');
 
   $('hintManual').textContent = !manualOn
-    ? '【已关闭】单位、应用方式、四边数值与「左右镜像」已禁用；两个「自动填入」是分析工具，仍可用，执行时会自动打开本步骤并关闭第 8 步。'
+    ? '【已关闭】单位、应用方式、四边数值与「左右镜像」已禁用；两个「自动填入」是分析工具，仍可用，执行时会自动打开本步骤并关闭第 7 步。'
     : s.coverPage
       ? '【本页跳过】封面直通页不做手动切边；数值仍作用于其它页。'
       : (cropOn
@@ -1361,8 +1390,8 @@ function updateHints(){
     $('hintCover').textContent = '【已关闭】全部页面都走 1~10 步管线；「前 N 页」与「封面保持原始尺寸」已禁用。彩色/深色封面若被二值化压黑，请开启本开关。';
   }else if(s.coverPage){
     const tail = s.keepSize ? '，且不缩放'
-      : (s.fitOn ? '，仅等比适配到第 11 步画布' : '，第 11 步未启用故保持原始尺寸');
-    const extra = s.dkCover ? '（第 7 步彩色纠偏除外）' : '';
+      : (s.fitOn ? '，仅等比适配到第 10 步画布' : '，第 10 步未启用故保持原始尺寸');
+    const extra = s.dkCover ? '（第 6 步彩色纠偏除外）' : '';
     $('hintCover').textContent = '【当前页直通】第 '+(PAGE+1)+' 页 1~9 步全部跳过'+extra+'、保留原始彩色'+tail+'；左侧 1~9 步参数只影响其它页，故保持可调。';
   }else{
     $('hintCover').textContent = '【已启用】第 1~'+coverN+' 页直通；当前预览第 '+(PAGE+1)+' 页仍走完整 1~10 步管线（含文字重排）。'+(s.fitOn?'':'「封面保持原始尺寸」在页面适配关闭时无差别，已禁用。');

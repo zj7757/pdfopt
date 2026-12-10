@@ -504,3 +504,48 @@ func TestDewarpInPipeline(t *testing.T) {
 		t.Fatal("开关抗卷曲后管线输出未变化")
 	}
 }
+
+// TestGeometryStepsOrder 几何校正节点内部两段的先后：
+// 默认必须先抗卷曲再纠偏（行弯着会把投影峰抹平、让检测角偏小），
+// 非法值回落到默认，不认识的字符串不能被静默接受。
+func TestGeometryStepsOrder(t *testing.T) {
+	c := DefaultConfig()
+	c.Normalize()
+	if c.GeometryOrder != "dewarpFirst" {
+		t.Fatalf("默认内部顺序应为 dewarpFirst，得到 %q", c.GeometryOrder)
+	}
+	if got := c.geometrySteps(); got != [2]string{GeoStepDewarp, GeoStepDeskew} {
+		t.Fatalf("默认执行顺序错误: %v", got)
+	}
+	c.GeometryOrder = "deskewFirst"
+	if got := c.geometrySteps(); got != [2]string{GeoStepDeskew, GeoStepDewarp} {
+		t.Fatalf("反序执行顺序错误: %v", got)
+	}
+	c.GeometryOrder = "bogus"
+	c.Normalize()
+	if c.GeometryOrder != "dewarpFirst" {
+		t.Fatalf("非法内部顺序未回落: %q", c.GeometryOrder)
+	}
+}
+
+// TestGeometryOrderAffectsPixels 内部顺序必须真的改变像素结果。
+// 用固定手动角度，避免自动检测把差异掩盖掉。
+func TestGeometryOrderAffectsPixels(t *testing.T) {
+	mk := func(order string) *Config {
+		c := dewarpTestConfig()
+		c.CropEnabled, c.FitEnabled = false, false
+		c.DeskewEnabled = true
+		c.DeskewMode = "manual"
+		c.DeskewAngle = 2
+		c.DeskewKeepSize = true
+		c.GeometryOrder = order
+		c.Normalize()
+		return c
+	}
+	src := curledPage(14, 0)
+	a := Render(mk("dewarpFirst"), src, 1)
+	b := Render(mk("deskewFirst"), src, 1)
+	if bytes.Equal(a.Gray.Pix, b.Gray.Pix) {
+		t.Fatal("几何校正内部顺序未生效：两种顺序输出完全相同")
+	}
+}

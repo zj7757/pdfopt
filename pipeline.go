@@ -149,6 +149,29 @@ func Process(cfg *Config, src image.Image, pageIndex int) *image.Gray {
 	return runGrayNodes(cfg, src, pageIndex, "").Gray
 }
 
+// geometrySteps 返回几何校正节点内部两段的执行顺序。
+// 默认 dewarpFirst：倾斜角检测假设文字行是直线，行弯着会把投影峰抹平、让角度测偏。
+func (c *Config) geometrySteps() [2]string {
+	if c.GeometryOrder == "deskewFirst" {
+		return [2]string{GeoStepDeskew, GeoStepDewarp}
+	}
+	return [2]string{GeoStepDewarp, GeoStepDeskew}
+}
+
+// runBeforeDeskew 返回「纠偏之前」的完整图像，供倾斜角检测接口使用。
+// 它把几何校正节点拆开对待：抗卷曲段照常执行（必须先拉平行才能测准角度），
+// 只跳过纠偏段本身；deskewFirst 时纠偏排在抗卷曲之前，检测输入就是节点之前的图。
+func runBeforeDeskew(cfg *Config, src image.Image, pageIndex int) *image.Gray {
+	run := runGrayNodes(cfg, src, pageIndex, NodeGeometry)
+	if cfg.GeometryOrder != "deskewFirst" && cfg.DewarpEnabled {
+		run.mapPages(func(g *image.Gray) *image.Gray {
+			out, _ := dewarpGray(g, cfg)
+			return out
+		})
+	}
+	return run.Gray
+}
+
 // runGrayNodes 按 Config.Pipeline 的顺序执行常规页节点。
 // stopBefore 非空时，执行到该节点之前停止：检测/建议接口据此拿到
 // 「与真实管线完全同源」的中间图像，而不是自己复刻前序步骤。
@@ -189,27 +212,35 @@ func runGrayNodesFrom(cfg *Config, pageIndex int, stopBefore string, startIdx in
 			if cfg.BoldEnabled && cfg.BoldRadius > 0 {
 				run.mapPages(func(g *image.Gray) *image.Gray { return applyBold(g, cfg.BoldRadius) })
 			}
-		case NodeDewarp:
-			if cfg.DewarpEnabled {
-				var info DewarpInfo
-				first := true
-				run.mapPages(func(g *image.Gray) *image.Gray {
-					out, inf := dewarpGray(g, cfg)
-					if first {
-						info, first = inf, false
+		case NodeGeometry:
+			// 几何校正 = 抗卷曲 + 页面纠偏，两段在同一节点内按 geometrySteps 执行。
+			// 合并前它们是两个可拖动节点，靠默认顺序保证「先拉平行再测角度」；
+			// 现在这个约束内建，用户不会再把它拖反。
+			for _, step := range cfg.geometrySteps() {
+				switch step {
+				case GeoStepDewarp:
+					if cfg.DewarpEnabled {
+						var info DewarpInfo
+						first := true
+						run.mapPages(func(g *image.Gray) *image.Gray {
+							out, inf := dewarpGray(g, cfg)
+							if first {
+								info, first = inf, false
+							}
+							return out
+						})
+						run.Dewarp = info
 					}
-					return out
-				})
-				run.Dewarp = info
-			}
-		case NodeDeskew:
-			angle, info := cfg.resolveDeskew(run.Gray, pageIndex)
-			run.Deskew = info
-			if info.Applied {
-				// 二值化模式下对插值灰边重二值化，保证墨水屏上仍是纯黑白
-				run.mapPages(func(g *image.Gray) *image.Gray {
-					return rotateGray(g, angle, cfg.DeskewKeepSize, cfg.Binarize)
-				})
+				case GeoStepDeskew:
+					angle, info := cfg.resolveDeskew(run.Gray, pageIndex)
+					run.Deskew = info
+					if info.Applied {
+						// 二值化模式下对插值灰边重二值化，保证墨水屏上仍是纯黑白
+						run.mapPages(func(g *image.Gray) *image.Gray {
+							return rotateGray(g, angle, cfg.DeskewKeepSize, cfg.Binarize)
+						})
+					}
+				}
 			}
 		case NodeAutoCrop:
 			if cfg.CropEnabled {
@@ -266,7 +297,8 @@ func runCoverNodes(cfg *Config, src image.Image, pageIndex int, stopBefore strin
 			break
 		}
 		switch id {
-		case NodeDeskew:
+		case NodeGeometry:
+			// 封面直通页只做纠偏（需 DeskewCover），抗卷曲对彩色封面无意义，跳过。
 			if cfg.DeskewEnabled && cfg.DeskewCover {
 				// 封面不参与灰度增强，检测基于原始灰度图；角度求解与常规页共用同一入口。
 				angle, info := cfg.resolveDeskew(toGray(src), pageIndex)

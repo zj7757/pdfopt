@@ -113,11 +113,11 @@ func verifyConsistencyAt(src image.Image, cfg *Config, page, sub int) (bool, str
 			res.Reflow.Pages, sub+1, res.Reflow.Scale)
 	}
 	if res.Dewarp.Applied {
-		detail += fmt.Sprintf("；第6步抗卷曲 %d 行（弯曲 %.1fpx，最大位移 %dpx）",
+		detail += fmt.Sprintf("；第6步几何校正·抗卷曲 %d 行（弯曲 %.1fpx，最大位移 %dpx）",
 			res.Dewarp.Lines, res.Dewarp.BowPx, res.Dewarp.MaxShift)
 	}
 	if res.Deskew.Applied {
-		detail += fmt.Sprintf("；第7步纠偏 %+.3f°（检测 %+.3f°，手动 %+.3f°，采样 %d 点）",
+		detail += fmt.Sprintf("；第6步几何校正·纠偏 %+.3f°（检测 %+.3f°，手动 %+.3f°，采样 %d 点）",
 			res.Deskew.Angle, res.Deskew.Detected, res.Deskew.Manual, res.Deskew.Samples)
 	}
 

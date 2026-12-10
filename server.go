@@ -548,9 +548,10 @@ func (a *App) routes() http.Handler {
 		if passthrough {
 			g = toGray(src) // 封面直通：不做灰度增强
 		} else {
-			// 与真实管线同源：执行到纠偏节点之前的全部节点即停止。
-			// 节点顺序被拖动调整后，检测输入也随之改变，不会另算一套。
-			g = runGrayNodes(&cfg, src, q.Page, NodeDeskew).Gray
+			// 与真实管线同源：执行到纠偏之前的全部节点即停止。
+			// 几何校正节点被拆开对待——抗卷曲段照常执行，只跳过纠偏本身，
+			// 否则行还弯着会把投影峰抹平、检测角偏小。
+			g = runBeforeDeskew(&cfg, src, q.Page)
 		}
 		angle, info := cfg.resolveDeskew(g, q.Page)
 		detected, conf, samples := info.Detected, info.Confidence, info.Samples

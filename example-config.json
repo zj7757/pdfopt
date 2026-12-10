@@ -18,6 +18,7 @@
   "boldEnabled": true,
   "boldRadius": 1,
   "despeckle": 0,
+  "geometryOrder": "dewarpFirst",
   "dewarpEnabled": false,
   "dewarpStrength": 100,
   "dewarpSmooth": 0,

@@ -37,13 +37,13 @@ func TestNormalizePipeline(t *testing.T) {
 		{"旧配置缺省", nil, full},
 		{"未知与重复项剔除", []string{NodeBinarize, "typo", NodeBinarize, NodeGamma},
 			[]string{NodeBinarize, NodeGamma, NodeLevels, NodeDespeckle, NodeBold,
-				NodeDewarp, NodeDeskew, NodeAutoCrop, NodeManualCrop, NodeReflow, NodeFit, NodeEncode}},
+				NodeGeometry, NodeAutoCrop, NodeManualCrop, NodeReflow, NodeFit, NodeEncode}},
 		{"缺失节点按默认顺序补齐", []string{NodeFit, NodeGamma},
 			[]string{NodeFit, NodeGamma, NodeLevels, NodeBinarize, NodeDespeckle,
-				NodeBold, NodeDewarp, NodeDeskew, NodeAutoCrop, NodeManualCrop, NodeReflow, NodeEncode}},
+				NodeBold, NodeGeometry, NodeAutoCrop, NodeManualCrop, NodeReflow, NodeEncode}},
 		{"encode 强制末尾", []string{NodeEncode, NodeLevels, NodeGamma},
 			[]string{NodeLevels, NodeGamma, NodeBinarize, NodeDespeckle, NodeBold,
-				NodeDewarp, NodeDeskew, NodeAutoCrop, NodeManualCrop, NodeReflow, NodeFit, NodeEncode}},
+				NodeGeometry, NodeAutoCrop, NodeManualCrop, NodeReflow, NodeFit, NodeEncode}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -53,6 +53,29 @@ func TestNormalizePipeline(t *testing.T) {
 				t.Fatalf("顺序清洗结果错误\n得到 %v\n期望 %v", c.Pipeline, tc.want)
 			}
 		})
+	}
+}
+
+// TestLegacyPipelineMigration 旧配置把抗卷曲与纠偏存成两个独立节点，
+// 合并后必须折叠成一个 geometry 节点，且位置取先出现的那个（抗卷曲在前）。
+// 否则 normalizePipeline 会把它们当未知 ID 丢弃，等于静默关掉两个功能。
+func TestLegacyPipelineMigration(t *testing.T) {
+	c := Config{Pipeline: []string{
+		NodeGamma, NodeLevels, NodeBinarize, NodeDespeckle, NodeBold,
+		"dewarp", "deskew", NodeAutoCrop, NodeManualCrop, NodeReflow, NodeFit, NodeEncode,
+	}}
+	c.Normalize()
+	if !reflect.DeepEqual(c.Pipeline, DefaultPipeline()) {
+		t.Fatalf("旧配置未正确迁移到 geometry 节点: %v", c.Pipeline)
+	}
+	// 只出现其中一个旧 ID 时也要落到 geometry 上
+	c = Config{Pipeline: []string{NodeGamma, "deskew"}}
+	c.Normalize()
+	if c.Pipeline[1] != NodeGeometry {
+		t.Fatalf("单独的 deskew 未迁移: %v", c.Pipeline)
+	}
+	if n := len(c.Pipeline); n != len(DefaultPipeline()) {
+		t.Fatalf("迁移后节点数应为 %d，得到 %d", len(DefaultPipeline()), n)
 	}
 }
 
