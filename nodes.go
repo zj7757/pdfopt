@@ -14,6 +14,7 @@ const (
 	NodeBinarize   = "binarize"
 	NodeDespeckle  = "despeckle"
 	NodeBold       = "bold"
+	NodeDewarp     = "dewarp"
 	NodeDeskew     = "deskew"
 	NodeAutoCrop   = "autoCrop"
 	NodeManualCrop = "manualCrop"
@@ -22,12 +23,15 @@ const (
 	NodeEncode     = "encode"
 )
 
-// 默认执行顺序，也是界面上 1~11 的编号来源。
+// 默认执行顺序，也是界面上 1~12 的编号来源。
 // 旧配置没有 pipeline 字段时 Normalize 会补成这一顺序；由于新节点默认关闭，
 // 行为与旧版逐像素一致。
+//
+// 抗卷曲排在纠偏之前是有依据的：倾斜角检测靠「文字行投影是否锐利」，
+// 行本身是弯的会把投影峰抹平、让检测角偏小；先把行拉平再测角度才准。
 var defaultPipeline = []string{
 	NodeGamma, NodeLevels, NodeBinarize, NodeDespeckle, NodeBold,
-	NodeDeskew, NodeAutoCrop, NodeManualCrop, NodeReflow, NodeFit, NodeEncode,
+	NodeDewarp, NodeDeskew, NodeAutoCrop, NodeManualCrop, NodeReflow, NodeFit, NodeEncode,
 }
 
 // NodeInfo 是流程节点的展示元数据，由 /api/state 直接下发给拖动排序组件，
@@ -46,12 +50,13 @@ var nodeInfos = []NodeInfo{
 	{NodeBinarize, "3 · 黑白二值化", "pixel", "Otsu / 固定 / 自适应阈值，输出 0/255；放在去噪之前可避免噪点被当成文字。", false},
 	{NodeDespeckle, "4 · 去噪", "pixel", "中值滤波去孤立噪点；在二值图上运行仍输出纯黑白。", false},
 	{NodeBold, "5 · 笔画加粗", "pixel", "对黑色笔画做膨胀，会扩大内容包围盒，影响之后所有切边节点。", false},
-	{NodeDeskew, "6 · 页面纠偏", "geometry", "转正页面后再切边可让旋转产生的白角被统一裁掉。", false},
-	{NodeAutoCrop, "7 · 自动切边", "geometry", "按行/列投影找内容边界并裁掉白边。", false},
-	{NodeManualCrop, "8 · 手动切边", "geometry", "按四边数值裁切/补白，可区分奇偶页；默认在自动切边之后。", false},
-	{NodeReflow, "9 · 文字重排", "geometry", "参照 k2pdfopt：分行、断词、换行后重新排到目标画布；一个源页可生成多个输出页。", false},
-	{NodeFit, "10 · 页面适配", "geometry", "等比缩放居中到目标画布；缩放插值会重新引入中间灰度。", false},
-	{NodeEncode, "11 · 输出编码", "output", "JPEG 或无损 Flate 写出 PDF，不改变任何像素；固定最后执行。", true},
+	{NodeDewarp, "6 · 抗卷曲", "geometry", "按文字行建立行网格，把弧形行拉平、行距拉匀；只做纵向重映射，不改变页面尺寸。", false},
+	{NodeDeskew, "7 · 页面纠偏", "geometry", "转正页面后再切边可让旋转产生的白角被统一裁掉。", false},
+	{NodeAutoCrop, "8 · 自动切边", "geometry", "按行/列投影找内容边界并裁掉白边。", false},
+	{NodeManualCrop, "9 · 手动切边", "geometry", "按四边数值裁切/补白，可区分奇偶页；默认在自动切边之后。", false},
+	{NodeReflow, "10 · 文字重排", "geometry", "参照 k2pdfopt：分行、断词、换行后重新排到目标画布；一个源页可生成多个输出页。", false},
+	{NodeFit, "11 · 页面适配", "geometry", "等比缩放居中到目标画布；缩放插值会重新引入中间灰度。", false},
+	{NodeEncode, "12 · 输出编码", "output", "JPEG 或无损 Flate 写出 PDF，不改变任何像素；固定最后执行。", true},
 }
 
 // PipelineNodes 返回节点元数据副本（按默认顺序），供界面渲染流程卡片。
@@ -86,7 +91,7 @@ func isKnownNode(id string) bool {
 // 该函数供切边建议与旧调用方使用，仍然只返回第一个几何节点之前的图像。
 func isGeometryNode(id string) bool {
 	switch id {
-	case NodeDeskew, NodeAutoCrop, NodeManualCrop, NodeReflow, NodeFit:
+	case NodeDewarp, NodeDeskew, NodeAutoCrop, NodeManualCrop, NodeReflow, NodeFit:
 		return true
 	}
 	return false

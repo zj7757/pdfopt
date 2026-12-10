@@ -17,6 +17,10 @@ type PageResult struct {
 	// 不参与编码。由 Render 与像素一起返回，避免界面显示的角度另算一套。
 	Deskew DeskewInfo
 
+	// Dewarp 是本页抗卷曲的真实执行结果（行数、弯曲幅度、最大位移）。
+	// 与 Deskew 一样只用于展示，不参与编码。
+	Dewarp DewarpInfo
+
 	// Reflow 是本页文字重排的真实执行结果（页数 / 缩放 / 栏数）。
 	// 一页源页可能对应多个输出页，RenderPages 返回全部页面，Render 返回第一页。
 	Reflow ReflowInfo
@@ -48,18 +52,19 @@ type nodeRun struct {
 	Gray   *image.Gray
 	Color  *image.RGBA
 	Deskew DeskewInfo
+	Dewarp DewarpInfo
 	Reflow ReflowInfo
 	// Extra 是文字重排产生的额外输出页；Gray 始终是第 1 页。
 	Extra []*image.Gray
 }
 
 func (r nodeRun) pageResult() PageResult {
-	return PageResult{Gray: r.Gray, Color: r.Color, Deskew: r.Deskew, Reflow: r.Reflow}
+	return PageResult{Gray: r.Gray, Color: r.Color, Deskew: r.Deskew, Dewarp: r.Dewarp, Reflow: r.Reflow}
 }
 
 func (r nodeRun) pageResults() []PageResult {
 	if r.Color != nil {
-		return []PageResult{{Color: r.Color, Deskew: r.Deskew, Reflow: r.Reflow}}
+		return []PageResult{{Color: r.Color, Deskew: r.Deskew, Dewarp: r.Dewarp, Reflow: r.Reflow}}
 	}
 	all := r.allPages()
 	out := make([]PageResult, 0, len(all))
@@ -68,7 +73,7 @@ func (r nodeRun) pageResults() []PageResult {
 		if i > 0 {
 			info.Applied = true
 		}
-		out = append(out, PageResult{Gray: g, Deskew: r.Deskew, Reflow: info})
+		out = append(out, PageResult{Gray: g, Deskew: r.Deskew, Dewarp: r.Dewarp, Reflow: info})
 	}
 	return out
 }
@@ -183,6 +188,19 @@ func runGrayNodesFrom(cfg *Config, pageIndex int, stopBefore string, startIdx in
 		case NodeBold:
 			if cfg.BoldEnabled && cfg.BoldRadius > 0 {
 				run.mapPages(func(g *image.Gray) *image.Gray { return applyBold(g, cfg.BoldRadius) })
+			}
+		case NodeDewarp:
+			if cfg.DewarpEnabled {
+				var info DewarpInfo
+				first := true
+				run.mapPages(func(g *image.Gray) *image.Gray {
+					out, inf := dewarpGray(g, cfg)
+					if first {
+						info, first = inf, false
+					}
+					return out
+				})
+				run.Dewarp = info
 			}
 		case NodeDeskew:
 			angle, info := cfg.resolveDeskew(run.Gray, pageIndex)

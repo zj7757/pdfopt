@@ -69,7 +69,18 @@ type Config struct {
 	BoldEnabled bool `json:"boldEnabled"`
 	BoldRadius  int  `json:"boldRadius"` // 1..3，膨胀半径（像素）
 
-	// 6) 页面纠偏（deskew）：检测扫描倾斜角并旋转校正。
+	// 6) 抗卷曲（dewarp）：扫描时书页没压平、或装订处向上翘起，会让文字行呈弧形、
+	// 上下不平，靠近订口的文字被纵向压缩。本节点按文字行建立「行网格」，
+	// 把每行拉平、把行距拉匀，从而消除弯曲与纵向压缩。
+	// 只做纵向重映射（不横向重采样），因此不改变页面尺寸，也不引入水平模糊。
+	// 必须排在纠偏之前：倾斜角检测假设文字行是直线，先拉平才能测准。
+	DewarpEnabled   bool `json:"dewarpEnabled"`
+	DewarpStrength  int  `json:"dewarpStrength"` // 校正强度百分比：100=完全按检测结果校正，0=不校正，可 >100 过校正
+	DewarpSmooth    int  `json:"dewarpSmooth"`   // 曲线平滑半径 px：0=自动（页宽/25）。越大越只纠正整体弯曲，越小越贴合局部波浪
+	DewarpMaxShift  int  `json:"dewarpMaxShift"` // 单列最大纵向位移 px：0=自动（页高/12）。防止误检把内容拉走
+	DewarpEqualize  bool `json:"dewarpEqualize"` // 同时把行距拉匀（纠正订口处的纵向压缩/拉伸）；关闭则只拉平行、保留原始行距
+
+	// 7) 页面纠偏（deskew）：检测扫描倾斜角并旋转校正。
 	// 角度单位为度，正值 = 逆时针旋转图像（把右侧偏低的行抬平），负值 = 顺时针。
 	// 模式：auto 逐页自动检测；manual 只用固定角度；autoManual = 检测角 + 手动微调。
 	// 检测基于第 1~5 步之后的灰度图，只依赖 Config 与像素，保证预览/导出/CLI/自检一致。
@@ -85,13 +96,13 @@ type Config struct {
 	DeskewKeepSize  bool    `json:"deskewKeepSize"`  // true = 保持原尺寸（四角可能被裁）；false = 扩展画布，不丢内容
 	DeskewCover     bool    `json:"deskewCover"`     // 封面直通页也做彩色纠偏（默认关闭，保持「完全不处理」语义）
 
-	// 7) 自动切边（去白边）
+	// 8) 自动切边（去白边）
 	CropEnabled   bool `json:"cropEnabled"`
 	CropThreshold int  `json:"cropThreshold"` // 低于该灰度视为"内容" 0..255
 	CropPadding   int  `json:"cropPadding"`   // 保留边距（像素）
 	CropMinPixels int  `json:"cropMinPixels"` // 行/列被判为内容所需的最少暗像素数（抗孤立噪点）
 
-	// 8) 手动切边：直接指定四边裁切量，可选择奇/偶页分别设置。
+	// 9) 手动切边：直接指定四边裁切量，可选择奇/偶页分别设置。
 	// 与自动切边可叠加（先自动后手动），也可单独使用。
 	ManualCropEnabled  bool        `json:"manualCropEnabled"`
 	ManualCropUnit     string      `json:"manualCropUnit"`     // "px" | "percent"
@@ -100,7 +111,7 @@ type Config struct {
 	ManualCropOdd      CropMargins `json:"manualCropOdd"`      // 奇数页：PDF 第 1、3、5… 页
 	ManualCropEven     CropMargins `json:"manualCropEven"`     // 偶数页：PDF 第 2、4、6… 页
 
-	// 9) 文字重排（OCR 风格字符提取 + 流式排版）：
+	// 10) 文字重排（OCR 风格字符提取 + 流式排版）：
 	// 从扫描图里逐个抠出字符位图（连通域分析，不做识别），再按给定字号、
 	// 行间距和段首缩进重新流式排版；一页源页可能排成多页输出页。
 	// 只有这三项可调；页内边距由切边/手动切边节点负责，源栏识别、插图保留、
@@ -110,14 +121,14 @@ type Config struct {
 	ReflowLineGap     int  `json:"reflowLineGap"`     // 行间距 px：行高 = 字号 + 行间距
 	ReflowIndentChars int  `json:"reflowIndentChars"` // 段首缩进字数，默认 2（中文书刊「空两字」）
 
-	// 10) 页面适配：等比缩放并居中到目标画布，白底填充
+	// 11) 页面适配：等比缩放并居中到目标画布，白底填充
 	FitEnabled bool `json:"fitEnabled"`
 	TargetW    int  `json:"targetW"`
 	TargetH    int  `json:"targetH"`
 	// 输出 PDF 的页面物理尺寸换算 DPI（决定 MediaBox 大小，不改变像素）
 	OutputDPI float64 `json:"outputDPI"`
 
-	// 10) 输出 JPEG 质量（1..100）。100 为无损 PNG(Flate) 路径，保证像素级一致
+	// 12) 输出 JPEG 质量（1..100）。100 为无损 PNG(Flate) 路径，保证像素级一致
 	JPEGQuality int `json:"jpegQuality"`
 }
 
@@ -190,6 +201,11 @@ func DefaultConfig() Config {
 		BoldEnabled:           false,
 		BoldRadius:            1,
 		Despeckle:             0,
+		DewarpEnabled:         false,
+		DewarpStrength:        100, // 100% = 完全按检测到的弯曲量校正
+		DewarpSmooth:          0,   // 0=自动：页宽/25
+		DewarpMaxShift:        0,   // 0=自动：页高/12
+		DewarpEqualize:        true,
 		DeskewEnabled:         false,
 		DeskewMode:            "auto",
 		DeskewMaxAngle:        6,
@@ -281,6 +297,15 @@ func Presets() []Preset {
 	p.DeskewMaxAngle = 6
 	presets = append(presets, Preset{
 		Name: "自动纠偏 + 墨水屏", Desc: "逐页检测倾斜角并旋转校正，再二值化 + 适配 1404×1872", Config: p,
+	})
+
+	// 抗卷曲：先把弯曲的文字行拉平，再纠偏才测得准倾斜角。
+	w := p
+	w.DewarpEnabled = true
+	w.DewarpStrength = 100
+	w.DewarpEqualize = true
+	presets = append(presets, Preset{
+		Name: "抗卷曲 + 自动纠偏", Desc: "先按文字行拉平页面上下的弯曲与纵向压缩，再逐页检测倾斜角校正，然后二值化 + 适配 1404×1872", Config: w,
 	})
 
 	// 文字重排：OCR 风格字符提取 + 流式排版，段首空两个字。
@@ -406,6 +431,27 @@ func (c *Config) Normalize() {
 		m.Top = clamp(m.Top)
 		m.Right = clamp(m.Right)
 		m.Bottom = clamp(m.Bottom)
+	}
+
+	// 抗卷曲：旧 JSON 没有这些字段时为零值，此处补成安全默认。
+	// DewarpEnabled 仍为 false，因此旧配置的处理结果与旧版逐像素一致。
+	if c.DewarpStrength < 0 {
+		c.DewarpStrength = 0
+	}
+	if c.DewarpStrength > 200 {
+		c.DewarpStrength = 200
+	}
+	if c.DewarpSmooth < 0 {
+		c.DewarpSmooth = 0
+	}
+	if c.DewarpSmooth > 400 {
+		c.DewarpSmooth = 400
+	}
+	if c.DewarpMaxShift < 0 {
+		c.DewarpMaxShift = 0
+	}
+	if c.DewarpMaxShift > 1000 {
+		c.DewarpMaxShift = 1000
 	}
 
 	// 页面纠偏：旧 JSON 没有这些字段时为零值，此处补成安全默认。

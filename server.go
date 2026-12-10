@@ -403,6 +403,17 @@ func (a *App) routes() http.Handler {
 		w.Header().Set("X-Deskew-Detected", strconv.FormatFloat(d.Detected, 'f', 3, 64))
 		w.Header().Set("X-Deskew-Confidence", strconv.FormatFloat(d.Confidence, 'f', 3, 64))
 		w.Header().Set("X-Deskew-Samples", strconv.Itoa(d.Samples))
+		// 抗卷曲的真实执行结果同样随预览回传，界面提示的数字来自管线而非另算
+		dw := res.Dewarp
+		dwApplied := "0"
+		if dw.Applied {
+			dwApplied = "1"
+		}
+		w.Header().Set("X-Dewarp-Applied", dwApplied)
+		w.Header().Set("X-Dewarp-Lines", strconv.Itoa(dw.Lines))
+		w.Header().Set("X-Dewarp-Bow", strconv.FormatFloat(dw.BowPx, 'f', 1, 64))
+		w.Header().Set("X-Dewarp-MaxShift", strconv.Itoa(dw.MaxShift))
+		w.Header().Set("X-Dewarp-SpacingCV", strconv.FormatFloat(dw.SpacingCV, 'f', 3, 64))
 		_, _ = w.Write(enc.Bytes)
 	})
 
