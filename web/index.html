@@ -604,11 +604,15 @@
           <div class="row"><label title="每个字符输出时的目标高度（px）。0=自动，沿用源页字高；所有字符按同一缩放系数缩放到该高度，宽度按原字形等比缩放。">字号</label><input type="number" class="num" id="reflowFontSize" step="1" min="0" style="width:72px"><span class="unit">px</span></div>
           <div class="row"><label title="相邻两行之间留出的空白（px）。行高 = 字号 + 行间距；0 表示两行紧贴。越大每页行数越少、页数越多。">行间距</label><input type="number" class="num" id="reflowLineGap" step="1" min="0" style="width:72px"><span class="unit">px</span></div>
           <div class="row"><label title="每段第一行空几个字（按字号换算宽度）。中文书刊常用 2；0=顶格。">段首缩进</label><input type="number" class="num" id="reflowIndentChars" step="1" min="0" max="8" style="width:72px"><span class="unit">字</span></div>
+          <div class="row"><label title="重排后正文首行距画布顶端的空白（px）。0=贴顶。上下边距决定每页能放几行。">上边距</label><input type="number" class="num" id="reflowMarginTop" step="1" min="0" style="width:72px"><span class="unit">px</span></div>
+          <div class="row"><label title="重排后正文末行距画布底端的最小空白（px）。0=可贴底。">下边距</label><input type="number" class="num" id="reflowMarginBottom" step="1" min="0" style="width:72px"><span class="unit">px</span></div>
+          <div class="row"><label title="重排后每行的起排位置距画布左边缘的空白（px）。0=贴左。左右边距决定每行能放几个字。">左边距</label><input type="number" class="num" id="reflowMarginLeft" step="1" min="0" style="width:72px"><span class="unit">px</span></div>
+          <div class="row"><label title="重排后每行右边界距画布右边缘的空白（px）。0=贴右。">右边距</label><input type="number" class="num" id="reflowMarginRight" step="1" min="0" style="width:72px"><span class="unit">px</span></div>
           <div class="hint info" style="margin:2px 0 6px">
             <b>字号 / 行间距 / 段首缩进</b>：字号决定每个字符多大；行间距决定两行之间留多少白，<b>行高 = 字号 + 行间距</b>；段首缩进按字号换算宽度，2 字 = 2 × 字号。
           </div>
           <div class="hint info" style="margin:2px 0 6px">
-            <b>页内边距不在这里设</b>：重排直接铺满目标画布，白边由第 6/7 步的自动裁剪与手动切边负责，避免两处重复留白。
+            <b>四边距</b>：重排后的正文只排进「画布减去四边距」的版心区域，四周留白。<b>左右边距决定每行几个字，上下边距决定每页几行</b>。它与切边不重复——切边决定从扫描页上取哪块内容，边距决定取来的内容在输出页上怎么摆；边距过大时会按画布的 60% 上限自动收缩，不会把正文挤没。
           </div>
           <div class="hint info" style="margin:2px 0 6px">
             <b>流式排版</b>：字符按原段落串成一条连续字流，每个字符保留自己的真实宽度（中文近方块、西文半角、数字窄体），累加宽度填满一行才换行，<b>不拉伸字距</b>。中文标点按全角占位并对行首标点做避头尾处理。
@@ -840,8 +844,8 @@ const CHECKS = ['levelsEnabled','binarize','inkGuard','boldEnabled','cropEnabled
 // 分栏、排版模式、缩放、字距、墨迹阈值、页数上限、插图开关全部收进内部策略。
 const OTHERS = ['binarizeMethod','targetW','targetH','outputDPI','dpi','geometryOrder',
   'deskewMode','deskewPageMode','deskewAngle','deskewAngleOdd','deskewAngleEven',
-  'reflowFontSize','reflowLineGap',
-  'reflowIndentChars'];
+  'reflowFontSize','reflowLineGap','reflowIndentChars',
+  'reflowMarginTop','reflowMarginBottom','reflowMarginLeft','reflowMarginRight'];
 const SELECT_KEYS = ['binarizeMethod','deskewMode','deskewPageMode','geometryOrder'];
 const MARGIN_KEYS = ['left','top','right','bottom'];
 const MARGIN_GROUPS = ['manualCropAll','manualCropOdd','manualCropEven'];
@@ -896,6 +900,11 @@ function uiFromCfg(c){
   c.reflowFontSize     = c.reflowFontSize===undefined ? 0 : Math.max(0, parseFloat(c.reflowFontSize)||0);
   c.reflowLineGap      = c.reflowLineGap===undefined ? 10 : Math.max(0, parseFloat(c.reflowLineGap)||0);
   c.reflowIndentChars  = c.reflowIndentChars===undefined ? 2 : Math.max(0, Math.min(8, parseInt(c.reflowIndentChars)||0));
+  // 四边距：字段缺失时才补默认留白；显式 0 表示「贴边」，必须原样保留（旧配置即 0）
+  c.reflowMarginTop    = c.reflowMarginTop===undefined    ? 48 : Math.max(0, parseFloat(c.reflowMarginTop)||0);
+  c.reflowMarginBottom = c.reflowMarginBottom===undefined ? 48 : Math.max(0, parseFloat(c.reflowMarginBottom)||0);
+  c.reflowMarginLeft   = c.reflowMarginLeft===undefined   ? 64 : Math.max(0, parseFloat(c.reflowMarginLeft)||0);
+  c.reflowMarginRight  = c.reflowMarginRight===undefined  ? 64 : Math.max(0, parseFloat(c.reflowMarginRight)||0);
   RANGES.forEach(k => { if(c[k]!==undefined){ $(k).value=c[k]; $(k+'_n').value=c[k]; }});
   CHECKS.forEach(k => { if(c[k]!==undefined) $(k).checked=c[k]; });
   OTHERS.forEach(k => { if(c[k]!==undefined) $(k).value=c[k]; });
@@ -1203,7 +1212,8 @@ function computeAvailability(s){
 
   // 9 文字重排：整体关时字号/行间距/段首缩进全部禁用。
   // 页内边距改由切边节点负责，分栏/排版模式/缩放/字距等已收进内部策略。
-  set(['reflowFontSize','reflowLineGap','reflowIndentChars'],
+  set(['reflowFontSize','reflowLineGap','reflowIndentChars',
+       'reflowMarginTop','reflowMarginBottom','reflowMarginLeft','reflowMarginRight'],
       s.reflowOn, '「启用文字重排」关闭，全部重排参数不参与运算');
 
   // 10 页面适配
@@ -1369,7 +1379,19 @@ function updateHints(){
   if(s.reflowOn && !s.coverPage) $('hintReflow').textContent +=
     ' 段首空 '+Math.round(n($('reflowIndentChars').value))+' 字；字号 '+
     Math.round(n($('reflowFontSize').value))+'px（0=自动）、行间距 '+
-    Math.round(n($('reflowLineGap').value))+'px（行高 = 字号 + 行间距）；段末行自然短、不拉伸字距。';
+    Math.round(n($('reflowLineGap').value))+'px（行高 = 字号 + 行间距）；四边距 '+
+    Math.round(n($('reflowMarginTop').value))+'/'+Math.round(n($('reflowMarginBottom').value))+'/'+
+    Math.round(n($('reflowMarginLeft').value))+'/'+Math.round(n($('reflowMarginRight').value))+
+    'px（上/下/左/右，左右决定每行字数）；段末行自然短、不拉伸字距。';
+  // 边距被画布上限收缩时，提示里回显管线真正采用的值，避免「填了没效果」的困惑
+  if(s.reflowOn && !s.coverPage && LAST_REFLOW){
+    const want=[Math.round(n($('reflowMarginTop').value)),Math.round(n($('reflowMarginBottom').value)),
+                Math.round(n($('reflowMarginLeft').value)),Math.round(n($('reflowMarginRight').value))];
+    const got=[LAST_REFLOW.marginT,LAST_REFLOW.marginB,LAST_REFLOW.marginL,LAST_REFLOW.marginR];
+    if(got[0]!==undefined && want.some((v,i)=>v!==got[i])){
+      $('hintReflow').textContent += ' 实际采用 '+got.join('/')+'px：边距合计超过画布的 60%，已按比例收缩。';
+    }
+  }
 
   $('hintFit').textContent = !s.fitOn
     ? '【已关闭】宽/高与尺寸快捷按钮已禁用，页面保持流程卡片中前一个节点输出的像素尺寸。'
@@ -1410,7 +1432,20 @@ RANGES.forEach(k=>{
   $(k+'_n').addEventListener('change', ()=>{ $(k).value=$(k+'_n').value; onChange(); });
 });
 CHECKS.forEach(k=> $(k).addEventListener('change', ()=>{ syncGroups(); onChange(); }));
-OTHERS.forEach(k=> $(k).addEventListener('change', onChange));
+// 数字框：change 之外还要挂 input。原来只挂 change，键入数字的过程中
+// 预览不动，必须按回车或点到别处才刷新，表现为「参数调了、画面不跟着变」。
+// input 时若值是空串/半截（"-"、"."），先不刷新，避免把 0 当成参数值闪一下。
+OTHERS.forEach(k=>{
+  const el = $(k);
+  el.addEventListener('change', onChange);
+  if(el.tagName==='INPUT' && el.type==='number'){
+    el.addEventListener('input', ()=>{
+      const v = el.value.trim();
+      if(v==='' || v==='-' || v==='.' || v==='-0') return;
+      onChange();
+    });
+  }
+});
 $('binarizeMethod').addEventListener('change', onChange);
 $('deskewMode').addEventListener('change', ()=>{ syncGroups(); onChange(); });
 $('deskewPageMode').addEventListener('change', ()=>{ syncGroups(); onChange(); });
@@ -1455,8 +1490,9 @@ function onChange(){
   debounceTimer = setTimeout(refresh, 180);   // 防抖：拖动滑块时实时但不过载
 }
 
-async function api(url, body){
+async function api(url, body, signal){
   const opt = body===undefined ? {} : {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)};
+  if(signal) opt.signal = signal;   // 供预览请求被新请求取代时取消
   const r = await fetch(url,opt);
   if(!r.ok){
     let m = r.statusText;
@@ -1497,6 +1533,7 @@ function setOutPlaceholder(){
 }
 function onOpened(path, defaultOut){
   OPENED=true;
+  if(origCache){ URL.revokeObjectURL(origCache.url); origCache=null; }
   if(defaultOut !== undefined){ DEFAULT_OUT = defaultOut || ''; setOutPlaceholder(); }
   $('outPath').title = DEFAULT_OUT ? '留空时保存为 outputs/'+DEFAULT_OUT : '';
   $('stFile').textContent = path.split(/[\\/]/).pop() || path;
@@ -1532,8 +1569,8 @@ $('btnOpen').onclick=async ()=>{
 $('pathInput').addEventListener('keydown',e=>{ if(e.key==='Enter') $('btnOpen').click(); });
 
 // ---- 实时预览 ----
-async function fetchImg(mode, sub){
-  const r=await api('/api/preview',{page:PAGE,sub:sub||0,mode,config:cfgFromUI()});
+async function fetchImg(mode, sub, signal){
+  const r=await api('/api/preview',{page:PAGE,sub:sub||0,mode,config:cfgFromUI()},signal);
   const blob=await r.blob();
   return {url:URL.createObjectURL(blob),w:+r.headers.get('X-Page-W'),h:+r.headers.get('X-Page-H'),
     deskew:{
@@ -1558,12 +1595,34 @@ async function fetchImg(mode, sub){
       glyphs:  parseInt(r.headers.get('X-Reflow-Glyphs'))||0,
       puncts:  parseInt(r.headers.get('X-Reflow-Puncts'))||0,
       attached:parseInt(r.headers.get('X-Reflow-Attached'))||0,
-      paras:   parseInt(r.headers.get('X-Reflow-Paragraphs'))||0
+      paras:   parseInt(r.headers.get('X-Reflow-Paragraphs'))||0,
+      marginT: parseInt(r.headers.get('X-Reflow-Margin-Top'))||0,
+      marginB: parseInt(r.headers.get('X-Reflow-Margin-Bottom'))||0,
+      marginL: parseInt(r.headers.get('X-Reflow-Margin-Left'))||0,
+      marginR: parseInt(r.headers.get('X-Reflow-Margin-Right'))||0
     }};
 }
 let lastUrls=[];
+// 原始扫描图只随「页码 / 自定义 DPI」变化，与任何处理参数无关，因此单独缓存：
+// 调参时只需重跑一次处理管线，不用每次都把整页彩色图重新渲染 + 编码一遍。
+let origCache=null;   // {key,url,w,h}
+let previewCtl=null;  // 当前在飞的预览请求，新请求发出前先取消旧的
+
+async function fetchOriginal(signal){
+  const key = PAGE+'|'+(parseFloat($('dpi').value)||0);
+  if(origCache && origCache.key===key) return origCache;
+  const o = await fetchImg('original', 0, signal);
+  if(origCache) URL.revokeObjectURL(origCache.url);
+  origCache = {key, url:o.url, w:o.w, h:o.h};
+  return origCache;
+}
+
 async function refresh(){
   if(!OPENED) return;
+  // 取消上一次仍在跑的预览。开着文字重排时单次预览要一两秒，连续调参时
+  // 旧请求会一直占着服务端，新结果排在后面，表现为「改了参数迟迟不更新」。
+  if(previewCtl) previewCtl.abort();
+  const ctl = new AbortController(); previewCtl = ctl;
   const seq=++reqSeq;
   $('loading').style.display='inline';
   const t0=performance.now();
@@ -1571,11 +1630,11 @@ async function refresh(){
     // 处理结果始终取回：右栏「输出尺寸」必须显示输出页尺寸，
     // 即使在「原始扫描」视图下也不能把原始页尺寸当成输出尺寸。
     const needBefore = VIEW!=='after';
-    const jobs=[fetchImg('processed',SUBPAGE)];
-    if(needBefore) jobs.push(fetchImg('original',SUBPAGE));
+    const jobs=[fetchImg('processed',SUBPAGE,ctl.signal)];
+    if(needBefore) jobs.push(fetchOriginal(ctl.signal));
     const res=await Promise.all(jobs);
     if(seq!==reqSeq) return;
-    const after=res[0], before=needBefore?res[res.length-1]:null;
+    const after=res[0], before=needBefore?res[1]:null;
     const base=(VIEW==='before'&&before)?before:after;
     LAST_DESKEW = after.deskew;
     LAST_DEWARP = after.dewarp;
@@ -1584,7 +1643,8 @@ async function refresh(){
     if(SUBPAGE>=SUBTOTAL) SUBPAGE=0;
     naturalW=base.w; naturalH=base.h;
     outW=after.w; outH=after.h;
-    lastUrls.forEach(u=>URL.revokeObjectURL(u)); lastUrls=[];
+    // 缓存的原始页 URL 不能随本轮回收，否则下一轮复用到的是已失效的 blob
+    lastUrls.forEach(u=>{ if(!origCache || u!==origCache.url) URL.revokeObjectURL(u); }); lastUrls=[];
     if(before){ $('imgBefore').src=before.url; lastUrls.push(before.url); }
     if(after && VIEW!=='before'){ $('imgAfter').src=after.url; lastUrls.push(after.url); }
     else if(after) URL.revokeObjectURL(after.url);
@@ -1599,6 +1659,7 @@ async function refresh(){
     updateReflowHint();
     updateHints();
   }catch(err){
+    if(err && err.name==='AbortError') return;   // 已被更新的请求取代，静默丢弃
     if(seq===reqSeq){ $('exportMsg').textContent='预览失败: '+err.message; }
   }finally{ if(seq===reqSeq) $('loading').style.display='none'; }
 }

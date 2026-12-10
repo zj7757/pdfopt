@@ -382,6 +382,12 @@ func (a *App) routes() http.Handler {
 			w.Header().Set("X-Reflow-Puncts", strconv.Itoa(res.Reflow.Puncts))
 			w.Header().Set("X-Reflow-Attached", strconv.Itoa(res.Reflow.Attached))
 			w.Header().Set("X-Reflow-Paragraphs", strconv.Itoa(res.Reflow.Paragraphs))
+			// 四边空白同样回传实际值：界面填的值可能被 Normalize 收缩过，
+			// 提示里必须显示管线真正采用的边距
+			w.Header().Set("X-Reflow-Margin-Top", strconv.Itoa(res.Reflow.MarginTop))
+			w.Header().Set("X-Reflow-Margin-Bottom", strconv.Itoa(res.Reflow.MarginBottom))
+			w.Header().Set("X-Reflow-Margin-Left", strconv.Itoa(res.Reflow.MarginLeft))
+			w.Header().Set("X-Reflow-Margin-Right", strconv.Itoa(res.Reflow.MarginRight))
 		}
 		enc, err := EncodePage(res, cfg.JPEGQuality)
 		if err != nil {

@@ -23,7 +23,8 @@ import (
 //     标点识别后按全角宽度推进（中文标点本身占一个全角字位），位图仍按真实
 //     尺寸绘制并保持在行内的垂直位置（逗号句号落在底部、引号落在顶部）。
 //     换行处做避头尾：标点不落行首。行高 = 字号 + 行间距，段首空若干个字。
-// 4) 输出：满画布排版（页内边距由切边节点负责），一个源页可生成多个输出页。
+// 4) 输出：按四边空白排进目标画布（左/右空白决定可用行宽，上/下空白决定
+//     每页能放几行），一个源页可生成多个输出页。
 //
 // 所有步骤只依赖 Config 与输入像素，因此预览 / 导出 / CLI / 自检四条路径的
 // 结果完全一致。
@@ -60,6 +61,10 @@ type ReflowInfo struct {
 	FontSize      int // 实际采用的输出字号（px）
 	LineHeight    int // 实际采用的行高 = 字号 + 行间距（px）
 	IndentChars   int // 段首缩进字数
+	MarginTop     int // 实际上边空白（px）
+	MarginBottom  int // 实际下边空白（px）
+	MarginLeft    int // 实际左边空白（px）
+	MarginRight   int // 实际右边空白（px）
 	Glyphs        int // 本源页提取出的字符数（不含标点与空格）
 	Puncts        int // 其中识别为中文标点的数量
 	Attached      int // 因偏旁吸附而合并的碎片数（越多说明原算法越容易切碎）
@@ -116,13 +121,21 @@ type reflowLine struct {
 }
 
 // reflowMetrics 是本次重排实际采用的版面参数。
-// 页内边距不在这里：它由切边/手动切边节点负责，重排直接使用整个目标画布。
+//
+// padL/padT/padR/padB 是重排后输出页的四边空白（px）：文字流只排在
+// [padL, TargetW-padR] × [padT, TargetH-padB] 的可用区域内，四周留白。
+// 它们与切边节点不重复——切边决定「从扫描页取哪块内容」，边距决定
+// 「取来的内容在输出页上怎么摆」。
 type reflowMetrics struct {
 	fontSize   int
 	lineGap    int
 	lineHeight int
 	indentW    int // 段首缩进宽度 = 字号 × 缩进字数
-	colW       int // 可用行宽 = 目标画布宽
+	colW       int // 可用行宽 = 画布宽 - 左右空白
+	padL       int // 左空白
+	padR       int // 右空白
+	padT       int // 上空白
+	padB       int // 下空白
 }
 
 type reflowSlot struct {
@@ -211,7 +224,7 @@ func reflowGray(g *image.Gray, cfg *Config) ([]*image.Gray, ReflowInfo) {
 		cols[c] = dropReflowEdgeLines(cols[c], h, srcFontH)
 	}
 
-	// 版面参数：字号、行间距、段首缩进。页面用满画布，边距交给切边节点。
+	// 版面参数：字号、行间距、段首缩进、四边空白。
 	m := &reflowMetrics{}
 	m.fontSize = cfg.ReflowFontSize
 	if m.fontSize <= 0 {
@@ -222,7 +235,17 @@ func reflowGray(g *image.Gray, cfg *Config) ([]*image.Gray, ReflowInfo) {
 	}
 	m.lineGap = max(0, cfg.ReflowLineGap)
 	m.lineHeight = m.fontSize + m.lineGap
-	m.colW = cfg.TargetW
+	// 四边空白：Normalize 已夹到画布的 40%/60% 上限内，这里再兜一层，
+	// 保证可用宽高至少 32px（画布被改得很小时也不至于排不出字）。
+	m.padL, m.padR = max(0, cfg.ReflowMarginLeft), max(0, cfg.ReflowMarginRight)
+	m.padT, m.padB = max(0, cfg.ReflowMarginTop), max(0, cfg.ReflowMarginBottom)
+	if cfg.TargetW-m.padL-m.padR < 32 {
+		m.padL, m.padR = 0, 0
+	}
+	if cfg.TargetH-m.padT-m.padB < 32 {
+		m.padT, m.padB = 0, 0
+	}
+	m.colW = cfg.TargetW - m.padL - m.padR
 	if m.colW < 32 {
 		m.colW = 32
 	}
@@ -234,6 +257,8 @@ func reflowGray(g *image.Gray, cfg *Config) ([]*image.Gray, ReflowInfo) {
 	info.FontSize = m.fontSize
 	info.LineHeight = m.lineHeight
 	info.IndentChars = cfg.ReflowIndentChars
+	info.MarginTop, info.MarginBottom = m.padT, m.padB
+	info.MarginLeft, info.MarginRight = m.padL, m.padR
 
 	// 第二遍：还原原段落 + 段内流式排版。
 	var lines []reflowLine
@@ -1216,19 +1241,24 @@ func layoutReflowParagraph(p reflowParagraph, m *reflowMetrics) []reflowLine {
 	return out
 }
 
-// reflowSlots 只算几何排布，不绘制像素。页面用满画布，从 (0,0) 开始。
+// reflowSlots 只算几何排布，不绘制像素。
+// 每页从 (padL, padT) 起排，行只能落到 y+行高 ≤ TargetH-padB 的范围内，
+// 于是四周留白是硬边界：正文不会挤进上下空白。
 func reflowSlots(lines []reflowLine, cfg *Config, m *reflowMetrics) ([]reflowSlot, int) {
-	bottomY := cfg.TargetH
-	page, y := 0, 0
+	top, bottomY := m.padT, cfg.TargetH-m.padB
+	if bottomY-top < 32 { // 兜底：可用高度不足时退回满画布
+		top, bottomY = 0, cfg.TargetH
+	}
+	page, y := 0, top
 	slots := make([]reflowSlot, 0, len(lines))
 	for _, ln := range lines {
 		h := max(1, ln.h)
-		if y+h > bottomY && y > 0 {
+		if y+h > bottomY && y > top {
 			page++
-			y = 0
+			y = top
 		}
 		if y+h > bottomY {
-			h = max(1, bottomY) // 单行比整页还高：截断，避免死循环
+			h = max(1, bottomY-y) // 单行比整页还高：截断，避免死循环
 		}
 		slots = append(slots, reflowSlot{line: ln, page: page, y: y})
 		y += h
@@ -1258,10 +1288,10 @@ func drawReflowPages(src *image.Gray, slots []reflowSlot, cfg *Config, m *reflow
 			c := ln.chars[0]
 			patch := cropRect(src, c.x0, c.y0, c.x1, c.y1, 255)
 			patch = resizeReflowPatch(patch, max(1, ln.w), max(1, ln.h), th)
-			pasteGray(dst, patch, 0, s.y)
+			pasteGray(dst, patch, m.padL, s.y)
 			continue
 		}
-		x := ln.indentW
+		x := m.padL + ln.indentW
 		for _, c := range ln.chars {
 			w := charOutW(c, m.fontSize)
 			if c.kind == reflowCharSpace {

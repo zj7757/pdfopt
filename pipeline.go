@@ -544,18 +544,28 @@ func otsuThresholdWithGuard(pix []byte, w, h, stride int, guard bool, maxRatio f
 			bestVar, best = variance, t
 		}
 	}
-	if !guard {
-		return byte(best)
+	// Otsu 的 best 是「背景类的最大灰度」，而 binarizeFixed 用 v < t 判墨迹，
+	// 所以实际阈值要 +1。否则灰度恰好等于 best 的像素会被判成白底：
+	// 严格双峰的输入（已是 1bit 的 PDF、纯黑白扫描件）只有两级灰度，
+	// best 正好落在墨迹那一级，不 +1 就等于「没有任何像素小于阈值」，
+	// 整页被刷成全白——表现为重排提取不到字符、导出空白页。
+	th := best + 1
+	if th > 255 {
+		th = 255
 	}
-	// 当前阈值下的黑像素占比
+	if !guard {
+		return byte(th)
+	}
+	// 当前阈值下的黑像素占比（阈值 th 表示 v < th 判黑，即灰度 0..best 都是墨迹）
 	ink := 0
-	for i := 0; i < best; i++ {
+	for i := 0; i <= best; i++ {
 		ink += hist[i]
 	}
 	if float64(ink)/float64(total) <= maxRatio {
-		return byte(best)
+		return byte(th)
 	}
-	// 向下收敛：找到累计占比不超过上限的最大阈值
+	// 向下收敛：找到累计占比不超过上限的最大阈值。
+	// cum 为「灰度 0..t-1 的像素数」，故 t 就是满足上限的最大阈值。
 	limit := int(maxRatio * float64(total))
 	cum := 0
 	for t := 0; t < 256; t++ {
@@ -564,7 +574,7 @@ func otsuThresholdWithGuard(pix []byte, w, h, stride int, guard bool, maxRatio f
 		}
 		cum += hist[t]
 	}
-	return byte(max(1, best))
+	return byte(th)
 }
 
 // binarizeAdaptive 基于积分图的局部均值阈值（Wellner 自适应二值化思路），

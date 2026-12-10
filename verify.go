@@ -109,8 +109,10 @@ func verifyConsistencyAt(src image.Image, cfg *Config, page, sub int) (bool, str
 	detail := fmt.Sprintf("%s 页面 %d×%d；PDF 内嵌 %d 字节（%s / %s），解出 %d 字节样本；预期 %d 字节",
 		kind, w, h, len(decoded), filter, colorSpace, len(pixels), len(expected))
 	if res.Reflow.Applied {
-		detail += fmt.Sprintf("；第10步重排 %d 页中的第 %d 页（缩放 %.2f）",
-			res.Reflow.Pages, sub+1, res.Reflow.Scale)
+		detail += fmt.Sprintf("；第9步重排 %d 页中的第 %d 页（字号 %dpx、行高 %dpx、边距 %d/%d/%d/%d、缩放 %.2f）",
+			res.Reflow.Pages, sub+1, res.Reflow.FontSize, res.Reflow.LineHeight,
+			res.Reflow.MarginTop, res.Reflow.MarginBottom, res.Reflow.MarginLeft, res.Reflow.MarginRight,
+			res.Reflow.Scale)
 	}
 	if res.Dewarp.Applied {
 		detail += fmt.Sprintf("；第6步几何校正·抗卷曲 %d 行（弯曲 %.1fpx，最大位移 %dpx）",

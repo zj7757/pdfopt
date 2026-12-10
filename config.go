@@ -119,13 +119,20 @@ type Config struct {
 
 	// 9) 文字重排（OCR 风格字符提取 + 流式排版）：
 	// 从扫描图里逐个抠出字符位图（连通域分析，不做识别），再按给定字号、
-	// 行间距和段首缩进重新流式排版；一页源页可能排成多页输出页。
-	// 只有这三项可调；页内边距由切边/手动切边节点负责，源栏识别、插图保留、
-	// 分页上限都是内部策略。
-	ReflowEnabled     bool `json:"reflowEnabled"`
-	ReflowFontSize    int  `json:"reflowFontSize"`    // 字号：字符位图缩放到的目标高度 px；0=自动（沿用源页字高）
-	ReflowLineGap     int  `json:"reflowLineGap"`     // 行间距 px：行高 = 字号 + 行间距
-	ReflowIndentChars int  `json:"reflowIndentChars"` // 段首缩进字数，默认 2（中文书刊「空两字」）
+	// 行间距、段首缩进和四边空白重新流式排版；一页源页可能排成多页输出页。
+	// 源栏识别、插图保留、分页上限仍是内部策略。
+	//
+	// 四边空白（margin）是「重排后的版面」边距，不是裁切：重排把文字流排进
+	// [左, 右] × [上, 下] 的可用区域，四周留白。它替代不了切边——切边决定
+	// 从扫描页上取哪块内容，边距决定取来的内容在输出页上怎么摆。
+	ReflowEnabled      bool `json:"reflowEnabled"`
+	ReflowFontSize     int  `json:"reflowFontSize"`     // 字号：字符位图缩放到的目标高度 px；0=自动（沿用源页字高）
+	ReflowLineGap      int  `json:"reflowLineGap"`      // 行间距 px：行高 = 字号 + 行间距
+	ReflowIndentChars  int  `json:"reflowIndentChars"`  // 段首缩进字数，默认 2（中文书刊「空两字」）
+	ReflowMarginTop    int  `json:"reflowMarginTop"`    // 上边空白 px：正文首行距画布顶端的距离
+	ReflowMarginBottom int  `json:"reflowMarginBottom"` // 下边空白 px：正文末行距画布底端的最小距离
+	ReflowMarginLeft   int  `json:"reflowMarginLeft"`   // 左边空白 px：每行起排位置
+	ReflowMarginRight  int  `json:"reflowMarginRight"`  // 右边空白 px：每行可用的右边界
 
 	// 10) 页面适配：等比缩放并居中到目标画布，白底填充
 	FitEnabled bool `json:"fitEnabled"`
@@ -235,6 +242,10 @@ func DefaultConfig() Config {
 		ReflowFontSize:        0,  // 0=自动：沿用源页字高
 		ReflowLineGap:         10, // 行高 = 字号 + 行间距
 		ReflowIndentChars:     2,  // 段首空两个字
+		ReflowMarginTop:       48, // 上下留白 ≈ 画布高的 2.6%
+		ReflowMarginBottom:    48,
+		ReflowMarginLeft:      64, // 左右留白略大于上下，接近书刊版心比例
+		ReflowMarginRight:     64,
 		FitEnabled:            false,
 		TargetW:               1404,
 		TargetH:               1872,
@@ -315,12 +326,16 @@ func Presets() []Preset {
 		Name: "抗卷曲 + 自动纠偏", Desc: "先按文字行拉平页面上下的弯曲与纵向压缩，再逐页检测倾斜角校正，然后二值化 + 适配 1404×1872", Config: w,
 	})
 
-	// 文字重排：OCR 风格字符提取 + 流式排版，段首空两个字。
+	// 文字重排：OCR 风格字符提取 + 流式排版，段首空两个字，四周留白。
 	r := p
 	r.ReflowEnabled = true
-	r.ReflowFontSize = 0    // 自动：沿用源页字高
-	r.ReflowLineGap = 10    // 行高 = 字号 + 行间距
-	r.ReflowIndentChars = 2 // 段首空两个字
+	r.ReflowFontSize = 0      // 自动：沿用源页字高
+	r.ReflowLineGap = 10      // 行高 = 字号 + 行间距
+	r.ReflowIndentChars = 2   // 段首空两个字
+	r.ReflowMarginTop = 48    // 与 DefaultConfig 一致：上下 48、左右 64
+	r.ReflowMarginBottom = 48
+	r.ReflowMarginLeft = 64
+	r.ReflowMarginRight = 64
 	presets = append(presets, Preset{
 		Name: "文字重排（墨水屏）", Desc: "连通域抠出字符位图（不识别文字），按真实字宽与给定字号、行间距流式重排，段首空两字；单栏输出，一源页可拆多页", Config: r,
 	})
@@ -544,6 +559,7 @@ func (c *Config) Normalize() {
 	if c.TargetH < 64 {
 		c.TargetH = 64
 	}
+	c.clampReflowMargins()
 	if c.OutputDPI < 1 {
 		c.OutputDPI = 200
 	}
@@ -558,4 +574,38 @@ func (c *Config) Normalize() {
 	default:
 		c.BinarizeMethod = "otsu"
 	}
+}
+
+// clampReflowMargins 把重排的四边空白夹到「不会吃掉整个版面」的范围。
+//
+// 单边上限取画布的 40%；若左右（或上下）之和超过画布的 60%，两边按比例一起
+// 收缩。这样即使有人把边距填成 9999 或把画布改得很小，文字流仍保有至少 40%
+// 的可用宽度/高度，不会排出一行零个字、或除零导致死循环。
+func (c *Config) clampReflowMargins() {
+	clampSide := func(v, maxV int) int {
+		if v < 0 {
+			return 0
+		}
+		if v > maxV {
+			return maxV
+		}
+		return v
+	}
+	maxW, maxH := c.TargetW*40/100, c.TargetH*40/100
+	c.ReflowMarginLeft = clampSide(c.ReflowMarginLeft, maxW)
+	c.ReflowMarginRight = clampSide(c.ReflowMarginRight, maxW)
+	c.ReflowMarginTop = clampSide(c.ReflowMarginTop, maxH)
+	c.ReflowMarginBottom = clampSide(c.ReflowMarginBottom, maxH)
+	shrink := func(a, b *int, total int) {
+		sum := *a + *b
+		if sum <= 0 {
+			return
+		}
+		if limit := total * 60 / 100; sum > limit {
+			*a = *a * limit / sum
+			*b = *b * limit / sum
+		}
+	}
+	shrink(&c.ReflowMarginLeft, &c.ReflowMarginRight, c.TargetW)
+	shrink(&c.ReflowMarginTop, &c.ReflowMarginBottom, c.TargetH)
 }
