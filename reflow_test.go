@@ -7,24 +7,14 @@ import (
 
 // reflowTestConfig 构造一个把规则文字页重排到小画布的配置。
 // 目标页很小（200×260），源页 900×1200 有大量文字行，必然需要分页。
+// 重排参数只有字号、行间距、四边距、段首缩进四项，其余为内部策略。
 func reflowTestConfig() *Config {
 	c := DefaultConfig()
 	c.Normalize()
 	c.ReflowEnabled = true
-	c.ReflowSourceColumns = 1
-	c.ReflowTargetColumns = 1
-	c.ReflowMode = "paginate"
-	c.ReflowBreakMode = "char"
-	c.ReflowThreshold = 180
-	c.ReflowMarginX = 12
-	c.ReflowMarginY = 12
+	c.ReflowMarginLeft, c.ReflowMarginRight = 12, 12
+	c.ReflowMarginTop, c.ReflowMarginBottom = 12, 12
 	c.ReflowLineGap = 4
-	c.ReflowWordGap = 2
-	c.ReflowColumnGap = 8
-	c.ReflowMinLineHeight = 4
-	c.ReflowScale = 1.0
-	c.ReflowMaxPages = 20
-	c.ReflowKeepFigures = true
 	c.TargetW, c.TargetH = 200, 260
 	c.FitEnabled = false
 	// 重排本身输出纯黑白，关闭会引入灰度的节点，保证断言稳定
@@ -80,49 +70,6 @@ func TestReflowPaginatesToMultiplePages(t *testing.T) {
 		if countBlack(p.Gray) == 0 {
 			t.Fatalf("第 %d 页全白，重排丢失了所有内容", i+1)
 		}
-	}
-}
-
-// ReflowMaxPages 限制单个源页的最大输出页数。
-func TestReflowMaxPagesCap(t *testing.T) {
-	c := reflowTestConfig()
-	c.ReflowMaxPages = 2
-	pages := RenderPages(c, image.Image(textPage()), 0)
-	if len(pages) != 2 {
-		t.Fatalf("最多页数限制为 2，实际 %d", len(pages))
-	}
-	if !pages[0].Reflow.Truncated {
-		t.Fatal("页数被截断但 Truncated 为假")
-	}
-}
-
-// fit 模式把内容压到 1 页。
-func TestReflowFitModeSinglePage(t *testing.T) {
-	c := reflowTestConfig()
-	c.ReflowMode = "fit"
-	pages := RenderPages(c, image.Image(textPage()), 0)
-	if len(pages) != 1 {
-		t.Fatalf("整页缩放模式应只输出 1 页，得到 %d", len(pages))
-	}
-	if pages[0].Reflow.Scale <= 0 || pages[0].Reflow.Scale > 1 {
-		t.Fatalf("fit 模式缩放系数异常: %f", pages[0].Reflow.Scale)
-	}
-	assertBinary(t, pages[0].Gray, "fit 重排输出")
-}
-
-// 双栏输出目标时，片段排进两列，仍保持画布尺寸。
-func TestReflowTwoOutputColumns(t *testing.T) {
-	c := reflowTestConfig()
-	c.ReflowTargetColumns = 2
-	pages := RenderPages(c, image.Image(textPage()), 0)
-	if len(pages) == 0 {
-		t.Fatal("双栏重排无输出")
-	}
-	if pages[0].Reflow.OutputColumns != 2 {
-		t.Fatalf("OutputColumns 应为 2，得到 %d", pages[0].Reflow.OutputColumns)
-	}
-	if pages[0].Width() != c.TargetW {
-		t.Fatalf("双栏输出宽度 %d，期望 %d", pages[0].Width(), c.TargetW)
 	}
 }
 

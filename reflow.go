@@ -6,152 +6,133 @@ import (
 	"sort"
 )
 
-// 文字重排：字级位图提取 + 固定字格流式排版。
+// 文字重排：OCR 风格字符提取 + 可变字宽流式排版。
 //
-// 1) 提取：水平投影找文字行，行内按字符步进栅格逐字切出字形位图，每个字形
-//    裁到自身墨迹外框（去掉周围白边）。不依赖 OCR，原字形 100% 保真。
+// 1) 提取（只抠位图，不做识别）：对每个文字行做 8 邻域连通域分析，把墨迹拆成
+//    连通块；过宽的粘连块按列投影谷再切；最后按「水平间隙很小 + 合并后宽度
+//    不超过约一个字高」把连通块聚成一个字符。汉字常由多个连通块组成
+//    （「川」3 块、「明」2 块、「章」上下 2 块），合并后宽度正好约一字高；
+//    两个相邻汉字即使贴得很近，合并后会达到约两字高而被拒绝，因此既不会
+//    把汉字竖着切碎，也不会把两个字吞成一个。
 // 2) 段落：按「相对上一行的缩进跳变 / 行距突变 / 段末短行 / 插图」还原原段落。
-// 3) 排版：字号决定每个字的目标高度，字号 + 字距构成固定字格，行高决定每行
-//    占位高度；段内所有字串成一条连续字流，按可用宽度填满一行再换行（流式），
-//    不再拉伸字距做两端对齐；每段第一行空 ReflowIndentChars 个字格。
-// 4) 输出：按左/右/上/下边距与目标画布分页绘制，一个源页可生成多个输出页。
+// 3) 排版：每个字符位图等比缩放到「字号」高度，宽度按真实比例 —— 中文近方块、
+//    西文半角、数字窄体各自保持原样；行内累加宽度决定换行（流式），
+//    行高 = 字号 + 行间距；每段第一行按「字号 × 段首缩进字数」留白。
+// 4) 输出：按左/右/上/下边距分页绘制，一个源页可生成多个输出页。
 //
-// 所有步骤只依赖 Config 与输入像素，因此预览 / 导出 / CLI / 自检四条路径
-// 的结果完全一致。
+// 所有步骤只依赖 Config 与输入像素，因此预览 / 导出 / CLI / 自检四条路径的
+// 结果完全一致。
+
+// 内部策略常量：这些已从界面参数中移除，改为固定策略，避免用户配出
+// 互相矛盾或必然失效的组合。
+const (
+	reflowInkThreshold = 170 // 判定墨迹的灰度阈值：二值图为 0/255，灰度件文字通常远低于此
+	reflowMinLineH     = 8   // 源页墨带高度小于它的当作噪点行丢弃
+	reflowMaxPageCap   = 200 // 单个源页输出页数硬上限，只用于防止内存爆掉
+)
 
 // ReflowInfo 是本页重排的真实执行结果，只用于响应头 / 自检 / 界面提示。
 type ReflowInfo struct {
-	Applied        bool
-	Pages          int
-	Scale          float64
-	SourceColumns  int
-	OutputColumns  int
-	Truncated      bool
-	Paragraphs     int // 本源页识别出的段落数
-	FontSize       int // 实际采用的输出字号（版面 px）
-	LineHeight     int // 实际采用的行高（版面 px）
-	IndentChars    int // 段首缩进字数
-	Glyphs         int // 本源页提取出的字形数
+	Applied       bool
+	Pages         int
+	Scale         float64 // 已不提供缩放参数，恒为 1（保留字段供响应头使用）
+	SourceColumns int     // 自动识别出的源栏数
+	OutputColumns int     // 固定单栏输出
+	Truncated     bool
+	Paragraphs    int // 本源页识别出的段落数
+	FontSize      int // 实际采用的输出字号（px）
+	LineHeight    int // 实际采用的行高 = 字号 + 行间距（px）
+	IndentChars   int // 段首缩进字数
+	Glyphs        int // 本源页提取出的字符数
 }
 
-// reflowGlyph 是从扫描图里抠出的一个字，坐标为 tight 墨迹外框。
-type reflowGlyph struct {
+// 字符类型
+const (
+	reflowCharInk uint8 = iota
+	reflowCharSpace
+	reflowCharFigure
+)
+
+// reflowChar 是从扫描图里抠出的一个字符位图外框，坐标为源图像素。
+// y0/y1 统一取整行墨带范围（同一行所有字符共用），这样所有字符的缩放比例
+// 一致；若按每个字符自身的墨迹高度裁切，只含一两笔横画的块会被拉伸成黑块。
+type reflowChar struct {
 	x0, y0, x1, y1 int
-	space           bool // 空白占位：不绘制，但占一个字格
-	figure          bool // 插图整块
+	kind           uint8
 }
 
-// reflowSrcLine 是源页上的一行墨带及其字序列。
+// reflowBlob 是一个连通块的外框与像素数。
+type reflowBlob struct {
+	x0, y0, x1, y1 int
+	area           int
+}
+
+// reflowSrcLine 是源页上的一行墨带及其字符序列。
 type reflowSrcLine struct {
-	glyphs []reflowGlyph
+	chars  []reflowChar
 	figure bool
 	x0, x1 int // 源页墨迹水平范围，用于段落边界判断
 	y0, y1 int
 	h      int // 逐列墨迹高度中位数（实际字高）
 }
 
-// reflowParagraph 是一段连续文字；段内所有字会串成一条字流重新排版。
+// reflowParagraph 是一段连续文字；段内所有字符会串成一条字流重新排版。
 type reflowParagraph struct {
-	glyphs []reflowGlyph
+	chars  []reflowChar
 	figure bool
-	fig    reflowGlyph
+	fig    reflowChar
 }
 
-// reflowLine 是排版后的一行；w/h 为「缩放系数=1 时」的版面 px。
+// reflowLine 是排版后的一行，w/h 为版面 px。
 type reflowLine struct {
-	glyphs      []reflowGlyph
-	indentCells int // 仅段落首行非 0
-	figure      bool
-	fig         reflowGlyph
-	w, h        int
+	chars   []reflowChar
+	indentW int // 仅段落首行非 0
+	w, h    int
+}
+
+// reflowMetrics 是本次重排实际采用的版面参数。
+type reflowMetrics struct {
+	fontSize   int
+	lineGap    int
+	lineHeight int
+	indentW    int // 段首缩进宽度 = 字号 × 缩进字数
+	colW       int // 可用行宽
+	left       int
+	right      int
+	top        int
+	bottom     int
 }
 
 type reflowSlot struct {
-	line  reflowLine
-	page  int
-	col   int
-	y     int
-	w, h  int
-	scale float64
+	line reflowLine
+	page int
+	y    int
 }
 
 type reflowBand struct {
 	y0, y1 int
 }
 
-// reflowMetrics 是本次重排实际采用的版面参数（scale=1 时的像素值）。
-type reflowMetrics struct {
-	fontSize    int
-	lineHeight  int
-	cellW       int
-	indentCells int
-	colW        int
-	left        int
-	right       int
-	top         int
-	bottom      int
-}
-
-// reflowMargins 返回有效四边距：四边独立字段 <=0 时跟随旧的 marginX/marginY，
-// 这样旧配置与旧预设的行为完全不变。
-func reflowMargins(cfg *Config) (int, int, int, int) {
-	l, r := cfg.ReflowMarginLeft, cfg.ReflowMarginRight
-	t, b := cfg.ReflowMarginTop, cfg.ReflowMarginBottom
-	if l <= 0 {
-		l = cfg.ReflowMarginX
-	}
-	if r <= 0 {
-		r = cfg.ReflowMarginX
-	}
-	if t <= 0 {
-		t = cfg.ReflowMarginY
-	}
-	if b <= 0 {
-		b = cfg.ReflowMarginY
-	}
-	return l, r, t, b
-}
-
-func reflowContentWidth(cfg *Config) int {
-	cols := cfg.ReflowTargetColumns
-	if cols < 1 {
-		cols = 1
-	}
-	l, r, _, _ := reflowMargins(cfg)
-	w := cfg.TargetW - l - r - (cols-1)*cfg.ReflowColumnGap
-	if w < 32 {
-		w = 32
-	}
-	return w / cols
-}
-
 // reflowGray 返回重排后的输出页列表；无有效文字时返回 nil 表示不改动原图。
 func reflowGray(g *image.Gray, cfg *Config) ([]*image.Gray, ReflowInfo) {
-	info := ReflowInfo{Applied: true, Pages: 1, Scale: cfg.ReflowScale,
-		OutputColumns: cfg.ReflowTargetColumns}
-	th := byte(cfg.ReflowThreshold)
+	info := ReflowInfo{Applied: true, Pages: 1, Scale: 1, OutputColumns: 1}
+	th := byte(reflowInkThreshold)
 	w, h := g.Bounds().Dx(), g.Bounds().Dy()
 	if w < 16 || h < 16 {
 		return nil, info
 	}
 
-	srcCols := detectReflowColumns(g, th, cfg.ReflowSourceColumns)
+	// 源栏自动识别（双栏书刊需要按栏读，否则左右栏会被串成一行）。
+	srcCols := detectReflowColumns(g, th)
 	info.SourceColumns = srcCols
 
-	// 第一遍：逐栏逐行提取字形（文字提取）。
+	// 第一遍：逐栏逐行提取字符位图。
 	cols := make([][]reflowSrcLine, srcCols)
 	var heights []int
 	for c := 0; c < srcCols; c++ {
 		x0 := c * w / srcCols
 		x1 := (c + 1) * w / srcCols
 		bands := detectReflowBands(g, th, x0, x1, max(2, (x1-x0)/160))
-		kept := bands[:0]
-		for _, b := range bands {
-			if b.y1-b.y0 >= cfg.ReflowMinLineHeight {
-				kept = append(kept, b)
-			}
-		}
-		bands = kept
 		if len(bands) == 0 {
 			continue
 		}
@@ -162,30 +143,34 @@ func reflowGray(g *image.Gray, cfg *Config) ([]*image.Gray, ReflowInfo) {
 		medianH := medianInt(colHeights)
 		for _, b := range bands {
 			bh := b.y1 - b.y0
+			if bh < reflowMinLineH {
+				continue
+			}
 			ix0, ix1 := reflowInkXRange(g, th, b, x0, x1)
 			if ix1 <= ix0 {
 				continue
 			}
-			// 高块（插图、表格）整体保留，不拆成字。
-			if cfg.ReflowKeepFigures && bh > medianH*2+2 {
+			// 高块（插图、表格、公式）整块保留，不拆成字符。
+			if bh > medianH*2+2 {
 				cols[c] = append(cols[c], reflowSrcLine{
-					glyphs: []reflowGlyph{{x0: ix0, y0: b.y0, x1: ix1, y1: b.y1, figure: true}},
+					chars:  []reflowChar{{x0: ix0, y0: b.y0, x1: ix1, y1: b.y1, kind: reflowCharFigure}},
 					figure: true, x0: ix0, x1: ix1, y0: b.y0, y1: b.y1, h: bh,
 				})
 				continue
 			}
-			// 倾斜扫描会让整条墨带远高于实际字高；用逐列墨迹高度中位数估字高。
+			// 倾斜扫描会让整条墨带远高于实际字高；用逐列墨迹高度中位数估字高，
+			// 供连通块聚类时判断「一个字大概多宽」。
 			inkH := reflowInkHeight(g, th, b, ix0, ix1)
-			glyphs := extractReflowGlyphs(g, th, b, ix0, ix1, inkH, cfg)
-			if len(glyphs) == 0 {
+			chars := extractReflowChars(g, th, b, ix0, ix1, inkH)
+			if len(chars) == 0 {
 				continue
 			}
 			cols[c] = append(cols[c], reflowSrcLine{
-				glyphs: glyphs, x0: ix0, x1: ix1, y0: b.y0, y1: b.y1, h: inkH,
+				chars: chars, x0: ix0, x1: ix1, y0: b.y0, y1: b.y1, h: inkH,
 			})
 			heights = append(heights, inkH)
-			for _, gl := range glyphs {
-				if !gl.space && !gl.figure {
+			for _, ch := range chars {
+				if ch.kind == reflowCharInk {
 					info.Glyphs++
 				}
 			}
@@ -197,7 +182,7 @@ func reflowGray(g *image.Gray, cfg *Config) ([]*image.Gray, ReflowInfo) {
 		srcFontH = 1
 	}
 
-	// 版面参数：字号 / 行高 / 字格 / 段首缩进 / 四边距。
+	// 版面参数：字号、行间距、四边距、段首缩进。
 	m := &reflowMetrics{}
 	m.fontSize = cfg.ReflowFontSize
 	if m.fontSize <= 0 {
@@ -206,27 +191,24 @@ func reflowGray(g *image.Gray, cfg *Config) ([]*image.Gray, ReflowInfo) {
 	if m.fontSize < 4 {
 		m.fontSize = 4
 	}
-	m.lineHeight = cfg.ReflowLineHeight
-	if m.lineHeight <= 0 {
-		m.lineHeight = m.fontSize + cfg.ReflowLineGap // 0=自动：字号 + 旧行间距
+	m.lineGap = max(0, cfg.ReflowLineGap)
+	m.lineHeight = m.fontSize + m.lineGap
+	m.left = max(0, cfg.ReflowMarginLeft)
+	m.right = max(0, cfg.ReflowMarginRight)
+	m.top = max(0, cfg.ReflowMarginTop)
+	m.bottom = max(0, cfg.ReflowMarginBottom)
+	m.colW = cfg.TargetW - m.left - m.right
+	if m.colW < 32 {
+		m.colW = 32
 	}
-	if m.lineHeight < m.fontSize {
-		m.lineHeight = m.fontSize
-	}
-	m.cellW = m.fontSize + max(0, cfg.ReflowWordGap)
-	if m.cellW < 1 {
-		m.cellW = 1
-	}
-	m.indentCells = max(0, cfg.ReflowIndentChars)
-	m.left, m.right, m.top, m.bottom = reflowMargins(cfg)
-	m.colW = reflowContentWidth(cfg)
-	if m.indentCells*m.cellW > m.colW/2 {
-		m.indentCells = m.colW / 2 / m.cellW
+	m.indentW = max(0, cfg.ReflowIndentChars) * m.fontSize
+	if m.indentW > m.colW/2 {
+		m.indentW = m.colW / 2
 	}
 
 	info.FontSize = m.fontSize
 	info.LineHeight = m.lineHeight
-	info.IndentChars = m.indentCells
+	info.IndentChars = cfg.ReflowIndentChars
 
 	// 第二遍：还原原段落 + 段内流式排版。
 	var lines []reflowLine
@@ -241,14 +223,10 @@ func reflowGray(g *image.Gray, cfg *Config) ([]*image.Gray, ReflowInfo) {
 		return nil, info
 	}
 
-	scale := cfg.ReflowScale
-	if cfg.ReflowMode == "fit" {
-		scale = fitReflowScale(lines, cfg, m)
-	}
-	slots, total := reflowSlots(lines, scale, cfg, m)
+	slots, total := reflowSlots(lines, cfg, m)
 	limit := total
-	if limit > cfg.ReflowMaxPages {
-		limit = cfg.ReflowMaxPages
+	if limit > reflowMaxPageCap {
+		limit = reflowMaxPageCap
 		info.Truncated = true
 	}
 	pages := drawReflowPages(g, slots, cfg, m, limit)
@@ -257,284 +235,262 @@ func reflowGray(g *image.Gray, cfg *Config) ([]*image.Gray, ReflowInfo) {
 	}
 	info.Applied = true
 	info.Pages = len(pages)
-	info.Scale = scale
 	return pages, info
 }
 
-// groupReflowParagraphs 按四种信号还原原段落：
-//  1. 行首相对【上一行】明显右跳（中文书刊段首两字）；用相对值而非固定左边界，
-//     扫描件轻微倾斜导致行起点逐行漂移时不会被误判成大量单段落。
-//  2. 与上一行的垂直间距明显大于本栏中位行距；
-//  3. 上一行右端明显短于正文右边界（自然段末）；
-//  4. 插图/高块单独成段。
-func groupReflowParagraphs(lines []reflowSrcLine, fontH int) []reflowParagraph {
-	if len(lines) == 0 {
+// ---------------------------------------------------------------- 字符提取
+
+// extractReflowChars 把一个文字行拆成按阅读顺序排列的字符位图序列。
+func extractReflowChars(g *image.Gray, th byte, band reflowBand, x0, x1, inkH int) []reflowChar {
+	blobs := findReflowBlobs(g, th, x0, x1, band.y0, band.y1)
+	if len(blobs) == 0 {
 		return nil
 	}
-	lefts, rights := []int{}, []int{}
-	for _, ln := range lines {
-		if ln.figure || len(ln.glyphs) == 0 {
+	// 滤掉扫描噪点：面积小于约 1/60 字高见方的块。
+	minArea := max(2, inkH*inkH/60)
+	var kept []reflowBlob
+	for _, b := range blobs {
+		if b.area < minArea {
 			continue
 		}
-		lefts = append(lefts, ln.x0)
-		rights = append(rights, ln.x1)
+		kept = append(kept, b)
 	}
-	bodyLeft := medianInt(lefts)
-	sortedRight := append([]int(nil), rights...)
-	sort.Ints(sortedRight)
-	bodyRight := 0
-	if len(sortedRight) > 0 {
-		bodyRight = sortedRight[len(sortedRight)*3/4]
+	if len(kept) == 0 {
+		return nil
 	}
-	gaps := []int{}
-	for i := 1; i < len(lines); i++ {
-		if lines[i].figure || lines[i-1].figure {
-			continue
-		}
-		gaps = append(gaps, lines[i].y0-lines[i-1].y1)
+	// 粘连切分：粗体/连笔会让相邻字连成一块。
+	var split []reflowBlob
+	for _, b := range kept {
+		split = append(split, splitWideBlob(g, th, b, inkH)...)
 	}
-	medianGap := medianInt(gaps)
-	if medianGap < 0 {
-		medianGap = 0
-	}
-	bigGap := max(4, medianGap*2+2)
-	indentLimit := max(3, fontH*4/5)
-	shortEnd := max(3*fontH, (bodyRight-bodyLeft)/8)
-
-	var paras []reflowParagraph
-	cur := make([]reflowSrcLine, 0, 4)
-	flush := func() {
-		if len(cur) == 0 {
-			return
-		}
-		p := reflowParagraph{}
-		if len(cur) == 1 && cur[0].figure {
-			p.figure = true
-			if len(cur[0].glyphs) > 0 {
-				p.fig = cur[0].glyphs[0]
-			}
-		} else {
-			for _, ln := range cur {
-				p.glyphs = append(p.glyphs, ln.glyphs...)
-			}
-		}
-		if p.figure || len(p.glyphs) > 0 {
-			paras = append(paras, p)
-		}
-		cur = make([]reflowSrcLine, 0, 4)
-	}
-	for i, ln := range lines {
-		if i > 0 && len(cur) > 0 {
-			prev := cur[len(cur)-1]
-			brk := false
-			if ln.figure || prev.figure {
-				brk = true
-			} else {
-				brk = ln.y0-prev.y1 > bigGap ||
-					ln.x0-prev.x0 > indentLimit ||
-					prev.x1 < bodyRight-shortEnd
-			}
-			if brk {
-				flush()
-			}
-		}
-		cur = append(cur, ln)
-	}
-	flush()
-	return paras
+	chars := groupReflowChars(split, inkH, band)
+	return insertReflowSpaces(chars, inkH)
 }
 
-// layoutReflowParagraph 把一段的字序列串成连续字流，按固定字格填满一行再换行。
-// 段末行自然短（流式，不做两端对齐拉伸）；每段首行空 indentCells 个字格。
-func layoutReflowParagraph(p reflowParagraph, m *reflowMetrics) []reflowLine {
-	if p.figure {
-		fw, fh := p.fig.x1-p.fig.x0, p.fig.y1-p.fig.y0
-		if fw < 1 || fh < 1 {
-			return nil
-		}
-		w := min(m.colW, fw)
-		h := max(1, int(math.Round(float64(fh)*float64(w)/float64(fw))))
-		return []reflowLine{{figure: true, fig: p.fig, w: w, h: h}}
-	}
-	if len(p.glyphs) == 0 {
+// findReflowBlobs 在指定矩形内做 8 邻域连通域标记，返回每个连通块的外框。
+func findReflowBlobs(g *image.Gray, th byte, x0, x1, y0, y1 int) []reflowBlob {
+	w, h := x1-x0, y1-y0
+	if w <= 0 || h <= 0 {
 		return nil
 	}
-	capFull := max(1, m.colW/m.cellW)
-	capFirst := max(1, (m.colW-m.indentCells*m.cellW)/m.cellW)
-	var out []reflowLine
-	idx, first := 0, true
-	for idx < len(p.glyphs) {
-		cap, ind := capFull, 0
-		if first {
-			cap, ind = capFirst, m.indentCells
+	stride := g.Stride
+	seen := make([]bool, w*h)
+	stack := make([]int, 0, 512)
+	var out []reflowBlob
+	for sy := 0; sy < h; sy++ {
+		for sx := 0; sx < w; sx++ {
+			start := sy*w + sx
+			if seen[start] || g.Pix[(y0+sy)*stride+x0+sx] >= th {
+				continue
+			}
+			seen[start] = true
+			stack = stack[:0]
+			stack = append(stack, start)
+			b := reflowBlob{x0: sx, x1: sx + 1, y0: sy, y1: sy + 1}
+			for len(stack) > 0 {
+				cur := stack[len(stack)-1]
+				stack = stack[:len(stack)-1]
+				cx, cy := cur%w, cur/w
+				b.area++
+				if cx < b.x0 {
+					b.x0 = cx
+				}
+				if cx+1 > b.x1 {
+					b.x1 = cx + 1
+				}
+				if cy < b.y0 {
+					b.y0 = cy
+				}
+				if cy+1 > b.y1 {
+					b.y1 = cy + 1
+				}
+				for dy := -1; dy <= 1; dy++ {
+					ny := cy + dy
+					if ny < 0 || ny >= h {
+						continue
+					}
+					for dx := -1; dx <= 1; dx++ {
+						nx := cx + dx
+						if nx < 0 || nx >= w {
+							continue
+						}
+						ni := ny*w + nx
+						if seen[ni] || g.Pix[(y0+ny)*stride+x0+nx] >= th {
+							continue
+						}
+						seen[ni] = true
+						stack = append(stack, ni)
+					}
+				}
+			}
+			b.x0 += x0
+			b.x1 += x0
+			b.y0 += y0
+			b.y1 += y0
+			out = append(out, b)
 		}
-		end := min(len(p.glyphs), idx+cap)
-		gs := p.glyphs[idx:end]
-		out = append(out, reflowLine{
-			glyphs: gs, indentCells: ind,
-			w: (ind + len(gs)) * m.cellW, h: m.lineHeight,
-		})
-		idx = end
-		first = false
 	}
 	return out
 }
 
-// extractReflowGlyphs 把一行逐字切成 tight 字形位图（文字提取的核心）。
-// 先用列投影的周期性求出「字符步进 + 起始相位」，再按该栅格下刀：切点落在
-// 所有字共同的笔画间隙上，而不是被汉字内部的部件间隙带偏。每个字块只裁
-// tight 的 x 范围，y 统一取整行墨带范围，保证所有字块等比缩放。
-func extractReflowGlyphs(g *image.Gray, th byte, band reflowBand, x0, x1, inkH int, cfg *Config) []reflowGlyph {
-	_, _, stride := g.Bounds().Dx(), g.Bounds().Dy(), g.Stride
-	width := x1 - x0
-	if width < 1 {
-		return nil
-	}
-	counts := make([]int, width)
+// measureBlob 重新测量矩形内墨迹的紧外框（切分后子块用）。
+func measureBlob(g *image.Gray, th byte, x0, x1, y0, y1 int) reflowBlob {
+	stride := g.Stride
+	b := reflowBlob{x0: x1, x1: x0, y0: y1, y1: y0}
 	for x := x0; x < x1; x++ {
-		n := 0
-		for y := band.y0; y < band.y1; y++ {
-			if g.Pix[y*stride+x] < th {
-				n++
+		for y := y0; y < y1; y++ {
+			if g.Pix[y*stride+x] >= th {
+				continue
 			}
+			if x < b.x0 {
+				b.x0 = x
+			}
+			if x+1 > b.x1 {
+				b.x1 = x + 1
+			}
+			if y < b.y0 {
+				b.y0 = y
+			}
+			if y+1 > b.y1 {
+				b.y1 = y + 1
+			}
+			b.area++
 		}
-		counts[x-x0] = n
 	}
-	pitch, off := estimateReflowGrid(counts, inkH)
-	_ = cfg // 保留参数以兼容调用点；字级提取只依赖像素与版面参数
+	if b.x1 <= b.x0 || b.y1 <= b.y0 {
+		return reflowBlob{}
+	}
+	return b
+}
 
-	// 按周期栅格下刀。理想切点已落在字间，只需在附近把它吸附到真正的
-	// 空白列：优先取「离理想点最近的低墨列」，这样既不会跑进汉字内部
-	// （部件间隙离理想点更远），又能跨过半个西文字符避免把字母/数字腰斩。
-	cut := []int{x0}
-	r := max(3, pitch/5)
-	blankLimit := max(1, inkH/18)
-	for xx := off + pitch; xx < width; xx += pitch {
-		center := x0 + xx
-		if center >= x1 {
-			break
+// splitWideBlob 把一个明显宽于一个字的连通块按列投影谷切成多块。
+// 汉字宽高比接近 1，宽度超过 1.45 倍字高基本可确定是多个字粘在一起。
+func splitWideBlob(g *image.Gray, th byte, b reflowBlob, inkH int) []reflowBlob {
+	limit := max(4, inkH*145/100)
+	queue := []reflowBlob{b}
+	var out []reflowBlob
+	for len(queue) > 0 && len(out) < 64 {
+		cur := queue[0]
+		queue = queue[1:]
+		width := cur.x1 - cur.x0
+		if width <= limit {
+			out = append(out, cur)
+			continue
 		}
-		lo, hi := max(x0+1, center-r), min(x1-1, center+r)
-		best := -1
-		for d := 0; d <= r && best < 0; d++ {
-			for _, c := range [2]int{center - d, center + d} {
-				if c < lo || c > hi {
-					continue
+		cnt := make([]int, width)
+		stride := g.Stride
+		for x := cur.x0; x < cur.x1; x++ {
+			n := 0
+			for y := cur.y0; y < cur.y1; y++ {
+				if g.Pix[y*stride+x] < th {
+					n++
 				}
-				if counts[c-x0] <= blankLimit {
-					best = c
-					break
-				}
+			}
+			cnt[x-cur.x0] = n
+		}
+		lo, hi := width*25/100, width*78/100
+		if lo < 1 {
+			lo = 1
+		}
+		if hi > width-1 {
+			hi = width - 1
+		}
+		best, bestV := -1, 1<<30
+		for i := lo; i < hi; i++ {
+			if cnt[i] < bestV {
+				best, bestV = i, cnt[i]
 			}
 		}
 		if best < 0 {
-			// 倾斜扫描里可能没有完全空白的列，退化为窗口内墨量最小处。
-			best = center
-			bestVal := 1 << 30
-			for c := lo; c <= hi; c++ {
-				v := counts[c-x0]
-				if v < bestVal || (v == bestVal && absInt(c-center) < absInt(best-center)) {
-					best, bestVal = c, v
-				}
-			}
-		}
-		if best <= cut[len(cut)-1]+1 {
+			out = append(out, cur)
 			continue
 		}
-		cut = append(cut, best)
+		cut := cur.x0 + best
+		// 切出来的两半都不能太窄，否则是在切笔画而不是切字。
+		if cut-cur.x0 < inkH*30/100 || cur.x1-cut < inkH*30/100 {
+			out = append(out, cur)
+			continue
+		}
+		left := measureBlob(g, th, cur.x0, cut, cur.y0, cur.y1)
+		right := measureBlob(g, th, cut, cur.x1, cur.y0, cur.y1)
+		if left.x1 <= left.x0 || right.x1 <= right.x0 {
+			out = append(out, cur)
+			continue
+		}
+		queue = append(queue, left, right)
 	}
-	// 尾段过短只会得到一个残缺字，并入前一段。
-	if len(cut) > 1 && x1-cut[len(cut)-1] < pitch*35/100 {
-		cut = cut[:len(cut)-1]
-	}
-	cut = append(cut, x1)
-	sort.Ints(cut)
+	return append(out, queue...)
+}
 
-	var out []reflowGlyph
-	for i := 0; i+1 < len(cut); i++ {
-		a, b := cut[i], cut[i+1]
-		if a < x0 {
-			a = x0
+// groupReflowChars 把连通块按阅读顺序聚成字符。
+//
+// 合并的三个条件缺一不可：
+//  1. 水平间隙 ≤ 约 0.16 字高（真正的字内部件间隙）；
+//  2. 两块在水平或垂直方向明显重叠（覆盖左右结构 / 上下结构）；
+//  3. 合并后总宽 ≤ 约 1.08 字高 —— 这条是关键：两个相邻汉字合并后会达到
+//     约两字高而被拒绝，因此不会把两个字吞成一个。
+func groupReflowChars(blobs []reflowBlob, inkH int, band reflowBand) []reflowChar {
+	if len(blobs) == 0 {
+		return nil
+	}
+	sort.Slice(blobs, func(i, j int) bool {
+		if blobs[i].x0 != blobs[j].x0 {
+			return blobs[i].x0 < blobs[j].x0
 		}
-		if b > x1 {
-			b = x1
-		}
-		if b <= a {
+		return blobs[i].y0 < blobs[j].y0
+	})
+	mergeGap := max(1, inkH*16/100)
+	maxW := max(4, inkH*108/100)
+	mk := func(b reflowBlob) reflowChar {
+		return reflowChar{x0: b.x0, y0: band.y0, x1: b.x1, y1: band.y1, kind: reflowCharInk}
+	}
+	var out []reflowChar
+	cur := blobs[0]
+	for _, b := range blobs[1:] {
+		gap := b.x0 - cur.x1
+		xOverlap := min(cur.x1, b.x1) - max(cur.x0, b.x0)
+		yOverlap := min(cur.y1, b.y1) - max(cur.y0, b.y0)
+		sameRow := yOverlap > 0 && yOverlap*2 >= min(cur.y1-cur.y0, b.y1-b.y0)
+		sameCol := xOverlap > 0 && xOverlap*2 >= min(cur.x1-cur.x0, b.x1-b.x0)
+		mergedW := max(cur.x1, b.x1) - min(cur.x0, b.x0)
+		if gap <= mergeGap && (sameRow || sameCol) && mergedW <= maxW {
+			cur.x0 = min(cur.x0, b.x0)
+			cur.x1 = max(cur.x1, b.x1)
+			cur.y0 = min(cur.y0, b.y0)
+			cur.y1 = max(cur.y1, b.y1)
 			continue
 		}
-		// 只裁 tight 的 x 范围；y 统一取整行墨带范围。
-		// 若按每个字块自身的墨迹高度裁切，只含一两笔横画的字块会被
-		// 拉伸成大方块，造成黑块与「重影」。统一行高后所有字块等比缩放。
-		lo, hi := -1, -1
-		for x := a; x < b; x++ {
-			for y := band.y0; y < band.y1; y++ {
-				if g.Pix[y*stride+x] < th {
-					if lo < 0 || x < lo {
-						lo = x
-					}
-					if x+1 > hi {
-						hi = x + 1
-					}
-				}
+		out = append(out, mk(cur))
+		cur = b
+	}
+	return append(out, mk(cur))
+}
+
+// insertReflowSpaces 在「西文/数字」之间补回源页的空格。
+// 中文之间不补：中文靠字距天然分词，源页缩进还会与段首缩进叠加成双重缩进。
+func insertReflowSpaces(chars []reflowChar, inkH int) []reflowChar {
+	if len(chars) < 2 {
+		return chars
+	}
+	spaceGap := max(3, inkH*45/100)
+	narrow := inkH * 85 / 100
+	out := make([]reflowChar, 0, len(chars)+4)
+	var last reflowChar
+	hasLast := false
+	for _, c := range chars {
+		if hasLast {
+			gap := c.x0 - last.x1
+			if gap >= spaceGap && last.x1-last.x0 < narrow && c.x1-c.x0 < narrow {
+				out = append(out, reflowChar{kind: reflowCharSpace})
 			}
 		}
-		if lo < 0 {
-			out = append(out, reflowGlyph{space: true})
-			continue
-		}
-		out = append(out, reflowGlyph{x0: lo, y0: band.y0, x1: hi, y1: band.y1})
-	}
-	if len(out) == 0 {
-		out = append(out, reflowGlyph{x0: x0, y0: band.y0, x1: x1, y1: band.y1})
+		out = append(out, c)
+		last, hasLast = c, true
 	}
 	return out
 }
 
-// detectReflowColumns：0=自动时，在页面中部找一条低墨量竖带作为双栏订口。
-func detectReflowColumns(g *image.Gray, th byte, forced int) int {
-	if forced == 1 || forced == 2 {
-		return forced
-	}
-	w, h := g.Bounds().Dx(), g.Bounds().Dy()
-	if w < 120 {
-		return 1
-	}
-	y0, y1 := h/10, h-h/10
-	col := make([]int, w)
-	total := 0
-	for y := y0; y < y1; y++ {
-		row := g.Pix[y*g.Stride : y*g.Stride+w]
-		for x, v := range row {
-			if v < th {
-				col[x]++
-				total++
-			}
-		}
-	}
-	if total == 0 {
-		return 1
-	}
-	avg := float64(total) / float64(w)
-	win := max(4, w/40)
-	best := math.MaxFloat64
-	for x := w * 35 / 100; x+win <= w*65/100; x++ {
-		sum := 0
-		for k := 0; k < win; k++ {
-			sum += col[x+k]
-		}
-		valley := float64(sum) / float64(win)
-		centerPenalty := math.Abs(float64(x+win/2)-float64(w)/2) / float64(w)
-		score := valley/(avg+1) + centerPenalty*0.08
-		if score < best {
-			best = score
-		}
-	}
-	// 订口墨量需明显低于全页平均，才判定为双栏；0.25 避免单栏页中间空格误判。
-	if best < 0.25 {
-		return 2
-	}
-	return 1
-}
+// ---------------------------------------------------------------- 行与段落
 
 // detectReflowBands 用行投影定位文字行；相邻 ≤2px 的断口合并。
 func detectReflowBands(g *image.Gray, th byte, x0, x1, minInk int) []reflowBand {
@@ -576,6 +532,7 @@ func detectReflowBands(g *image.Gray, th byte, x0, x1, minInk int) []reflowBand 
 	return merged
 }
 
+// reflowInkXRange 返回一行墨迹的水平范围。
 func reflowInkXRange(g *image.Gray, th byte, b reflowBand, x0, x1 int) (int, int) {
 	_, _, stride := g.Bounds().Dx(), g.Bounds().Dy(), g.Stride
 	lo, hi := -1, -1
@@ -621,97 +578,219 @@ func reflowInkHeight(g *image.Gray, th byte, b reflowBand, x0, x1 int) int {
 	return max(1, medianInt(heights))
 }
 
-// estimateReflowGrid 用列投影的周期性估计「字符步进 + 起始相位」。
-//
-// 中文方块字（含字距）的步进约为字高的 1.05~1.4 倍。遍历候选步进 P 与
-// 相位 off，把 x0+off+k*P 作为一组周期切点，取切点处列墨量均值最小的组合。
-// 汉字内部的竖间隙（如「明」「川」「代」的部件之间）只出现在个别字上，
-// 无法让所有周期切点同时变低；而真正的字间间隙具有全局周期性，会让整组
-// 切点一起变低。因此该方法天然区分二者，不会像「空白带间距估计」那样
-// 把部件间隙当成字间、把步进低估，进而把汉字竖着切碎。
-func estimateReflowGrid(counts []int, inkH int) (int, int) {
-	width := len(counts)
-	fallback := max(4, int(math.Round(float64(inkH)*1.2)))
-	if inkH < 4 || width < inkH*3 {
-		return fallback, 0
+// detectReflowColumns：在页面中部找一条低墨量竖带作为双栏订口。
+// 源栏数已不再暴露为参数，这里只做自动识别；输出固定单栏。
+func detectReflowColumns(g *image.Gray, th byte) int {
+	w, h := g.Bounds().Dx(), g.Bounds().Dy()
+	if w < 120 {
+		return 1
 	}
-	pMin := max(4, inkH*105/100)
-	pMax := max(pMin+2, inkH*140/100)
-	bestScore := math.MaxFloat64
-	bestP, bestOff := fallback, 0
-	for P := pMin; P <= pMax; P++ {
-		for off := -P / 3; off <= P/3; off++ {
-			sum, n := 0, 0
-			for xx := off + P; xx < width; xx += P {
-				if xx <= 0 || xx >= width {
-					continue
-				}
-				// 切点允许 ±1 列微调，抗单列噪声与轻微倾斜。
-				v := counts[xx]
-				if xx > 0 && counts[xx-1] < v {
-					v = counts[xx-1]
-				}
-				if xx+1 < width && counts[xx+1] < v {
-					v = counts[xx+1]
-				}
-				sum += v
-				n++
-			}
-			if n < 3 {
-				continue
-			}
-			avg := float64(sum) / float64(n)
-			// 轻微偏好接近 1.2 倍字高的步进，避免为压低均值选到过大的 P
-			// （P 越大切点越少，均值天然更容易偏低）。
-			score := avg + 0.03*float64(absInt(P-inkH*12/10))
-			if score < bestScore {
-				bestScore, bestP, bestOff = score, P, off
+	y0, y1 := h/10, h-h/10
+	col := make([]int, w)
+	total := 0
+	for y := y0; y < y1; y++ {
+		row := g.Pix[y*g.Stride : y*g.Stride+w]
+		for x, v := range row {
+			if v < th {
+				col[x]++
+				total++
 			}
 		}
 	}
-	return bestP, bestOff
+	if total == 0 {
+		return 1
+	}
+	avg := float64(total) / float64(w)
+	win := max(4, w/40)
+	best := math.MaxFloat64
+	for x := w * 35 / 100; x+win <= w*65/100; x++ {
+		sum := 0
+		for k := 0; k < win; k++ {
+			sum += col[x+k]
+		}
+		valley := float64(sum) / float64(win)
+		centerPenalty := math.Abs(float64(x+win/2)-float64(w)/2) / float64(w)
+		score := valley/(avg+1) + centerPenalty*0.08
+		if score < best {
+			best = score
+		}
+	}
+	// 订口墨量需明显低于全页平均，才判定为双栏；0.25 避免单栏页中间空格误判。
+	if best < 0.25 {
+		return 2
+	}
+	return 1
 }
 
-func fitReflowScale(lines []reflowLine, cfg *Config, m *reflowMetrics) float64 {
-	lo, hi := 0.02, 1.0
-	best := lo
-	for i := 0; i < 24; i++ {
-		mid := (lo + hi) / 2
-		_, n := reflowSlots(lines, mid, cfg, m)
-		if n <= 1 {
-			best, lo = mid, mid
+// groupReflowParagraphs 按四种信号还原原段落：
+//  1. 行首相对【上一行】明显右跳（中文书刊段首两字）；用相对值而非固定左边界，
+//     扫描件轻微倾斜导致行起点逐行漂移时不会被误判成大量单段落。
+//  2. 与上一行的垂直间距明显大于本栏中位行距；
+//  3. 上一行右端明显短于正文右边界（自然段末）；
+//  4. 插图/高块单独成段。
+func groupReflowParagraphs(lines []reflowSrcLine, fontH int) []reflowParagraph {
+	if len(lines) == 0 {
+		return nil
+	}
+	lefts, rights := []int{}, []int{}
+	for _, ln := range lines {
+		if ln.figure || len(ln.chars) == 0 {
+			continue
+		}
+		lefts = append(lefts, ln.x0)
+		rights = append(rights, ln.x1)
+	}
+	bodyLeft := medianInt(lefts)
+	sortedRight := append([]int(nil), rights...)
+	sort.Ints(sortedRight)
+	bodyRight := 0
+	if len(sortedRight) > 0 {
+		bodyRight = sortedRight[len(sortedRight)*3/4]
+	}
+	gaps := []int{}
+	for i := 1; i < len(lines); i++ {
+		if lines[i].figure || lines[i-1].figure {
+			continue
+		}
+		gaps = append(gaps, lines[i].y0-lines[i-1].y1)
+	}
+	medianGap := medianInt(gaps)
+	if medianGap < 0 {
+		medianGap = 0
+	}
+	bigGap := max(4, medianGap*2+2)
+	indentLimit := max(3, fontH*4/5)
+	shortEnd := max(3*fontH, (bodyRight-bodyLeft)/8)
+
+	var paras []reflowParagraph
+	cur := make([]reflowSrcLine, 0, 4)
+	flush := func() {
+		if len(cur) == 0 {
+			return
+		}
+		p := reflowParagraph{}
+		if len(cur) == 1 && cur[0].figure {
+			p.figure = true
+			if len(cur[0].chars) > 0 {
+				p.fig = cur[0].chars[0]
+			}
 		} else {
-			hi = mid
+			for _, ln := range cur {
+				p.chars = append(p.chars, ln.chars...)
+			}
 		}
+		if p.figure || len(p.chars) > 0 {
+			paras = append(paras, p)
+		}
+		cur = make([]reflowSrcLine, 0, 4)
 	}
-	return best
+	for i, ln := range lines {
+		if i > 0 && len(cur) > 0 {
+			prev := cur[len(cur)-1]
+			brk := false
+			if ln.figure || prev.figure {
+				brk = true
+			} else {
+				brk = ln.y0-prev.y1 > bigGap ||
+					ln.x0-prev.x0 > indentLimit ||
+					prev.x1 < bodyRight-shortEnd
+			}
+			if brk {
+				flush()
+			}
+		}
+		cur = append(cur, ln)
+	}
+	flush()
+	return paras
 }
 
-// reflowSlots 先算几何排布，不绘制像素；fit 模式的二分与最终绘制共用它。
-func reflowSlots(lines []reflowLine, baseScale float64, cfg *Config, m *reflowMetrics) ([]reflowSlot, int) {
-	colW := m.colW
-	bottom := cfg.TargetH - m.bottom
-	page, col := 0, 0
-	y := m.top
+// ---------------------------------------------------------------- 排版与绘制
+
+// charOutW 返回一个字符在输出页上的宽度：等比缩放到字号高度后按真实比例取宽。
+// 这是「按字符真实宽度流式排版」的核心 —— 中文近方块、西文半角、数字窄体
+// 各自保持原样，不再强行塞进统一字格。
+func charOutW(c reflowChar, fontSize int) int {
+	switch c.kind {
+	case reflowCharSpace:
+		return max(1, fontSize/3)
+	case reflowCharFigure:
+		return max(1, c.x1-c.x0)
+	}
+	h := max(1, c.y1-c.y0)
+	return max(1, int(math.Round(float64(c.x1-c.x0)*float64(fontSize)/float64(h))))
+}
+
+// layoutReflowParagraph 把一段的字符序列按真实宽度串成连续字流，
+// 累加宽度填满可用行宽后换行；段末行自然短，不做两端对齐拉伸；
+// 每段首行预留「字号 × 缩进字数」的空白。
+func layoutReflowParagraph(p reflowParagraph, m *reflowMetrics) []reflowLine {
+	if p.figure {
+		fw, fh := p.fig.x1-p.fig.x0, p.fig.y1-p.fig.y0
+		if fw < 1 || fh < 1 {
+			return nil
+		}
+		w := min(m.colW, fw)
+		h := max(1, int(math.Round(float64(fh)*float64(w)/float64(fw))))
+		return []reflowLine{{chars: []reflowChar{p.fig}, w: w, h: h}}
+	}
+	if len(p.chars) == 0 {
+		return nil
+	}
+	var out []reflowLine
+	var cur reflowLine
+	used := 0
+	capW := m.colW
+	first := true
+	flush := func() {
+		if len(cur.chars) == 0 {
+			return
+		}
+		cur.w, cur.h = used, m.lineHeight
+		out = append(out, cur)
+		cur = reflowLine{}
+		used = 0
+		capW = m.colW
+		first = false
+	}
+	for _, c := range p.chars {
+		if c.kind == reflowCharSpace && len(cur.chars) == 0 {
+			continue // 行首空白丢弃，避免与段首缩进叠加
+		}
+		cw := charOutW(c, m.fontSize)
+		if len(cur.chars) > 0 && used+cw > capW {
+			flush()
+		}
+		if first && len(cur.chars) == 0 {
+			cur.indentW = m.indentW
+			capW = m.colW - m.indentW
+		}
+		cur.chars = append(cur.chars, c)
+		used += cw
+	}
+	if len(cur.chars) > 0 {
+		cur.w, cur.h = used, m.lineHeight
+		out = append(out, cur)
+	}
+	return out
+}
+
+// reflowSlots 只算几何排布，不绘制像素。
+func reflowSlots(lines []reflowLine, cfg *Config, m *reflowMetrics) ([]reflowSlot, int) {
+	bottomY := cfg.TargetH - m.bottom
+	page, y := 0, m.top
 	slots := make([]reflowSlot, 0, len(lines))
 	for _, ln := range lines {
-		s := baseScale
-		w := max(1, int(math.Round(float64(ln.w)*s)))
-		h := max(1, int(math.Round(float64(ln.h)*s)))
-		if w > colW {
-			s *= float64(colW) / float64(w)
-			w = colW
-			h = max(1, int(math.Round(float64(ln.h)*s)))
-		}
-		if y+h > bottom {
-			col++
+		h := max(1, ln.h)
+		if y+h > bottomY && y > m.top {
+			page++
 			y = m.top
-			if col >= cfg.ReflowTargetColumns {
-				col, page = 0, page+1
-			}
 		}
-		slots = append(slots, reflowSlot{line: ln, page: page, col: col, y: y, w: w, h: h, scale: s})
-		y += h // 行高已包含行间留白，不再额外叠加行间距
+		if y+h > bottomY {
+			h = max(1, bottomY-m.top) // 单行比整页还高：截断，避免死循环
+		}
+		slots = append(slots, reflowSlot{line: ln, page: page, y: y})
+		y += h
 	}
 	return slots, page + 1
 }
@@ -727,50 +806,37 @@ func drawReflowPages(src *image.Gray, slots []reflowSlot, cfg *Config, m *reflow
 			pages[i].Pix[k] = 255
 		}
 	}
-	colW := m.colW
-	th := byte(cfg.ReflowThreshold)
+	th := byte(reflowInkThreshold)
 	for _, s := range slots {
 		if s.page >= count {
 			break
 		}
 		dst := pages[s.page]
-		x := m.left + s.col*(colW+cfg.ReflowColumnGap)
 		ln := s.line
-		if ln.figure {
-			p := ln.fig
-			patch := cropRect(src, p.x0, p.y0, p.x1, p.y1, 255)
-			patch = resizeReflowPatch(patch, s.w, s.h, th)
-			pasteGray(dst, patch, x, s.y)
+		if len(ln.chars) == 1 && ln.chars[0].kind == reflowCharFigure {
+			c := ln.chars[0]
+			patch := cropRect(src, c.x0, c.y0, c.x1, c.y1, 255)
+			patch = resizeReflowPatch(patch, max(1, ln.w), max(1, ln.h), th)
+			pasteGray(dst, patch, m.left, s.y)
 			continue
 		}
-		cw := max(1, int(math.Round(float64(m.cellW)*s.scale)))
-		fh := max(1, int(math.Round(float64(m.fontSize)*s.scale)))
-		ind := int(math.Round(float64(ln.indentCells*m.cellW) * s.scale))
-		for i, gl := range ln.glyphs {
-			if gl.space {
+		x := m.left + ln.indentW
+		for _, c := range ln.chars {
+			w := charOutW(c, m.fontSize)
+			if c.kind == reflowCharSpace {
+				x += w
 				continue
 			}
-			sw, sh := gl.x1-gl.x0, gl.y1-gl.y0
-			if sw < 1 || sh < 1 {
-				continue
-			}
-			// 字高严格等于字号；宽度按原比例但不超过字格（极宽字形会被轻微压窄）。
-			gw := max(1, int(math.Round(float64(sw)*float64(fh)/float64(sh))))
-			if gw > cw {
-				gw = cw
-			}
-			gh := fh
-			gx := x + ind + i*cw
-			gy := s.y + (s.h-gh)/2
-			patch := cropRect(src, gl.x0, gl.y0, gl.x1, gl.y1, 255)
-			patch = resizeReflowPatch(patch, gw, gh, th)
-			pasteGray(dst, patch, gx, gy)
+			patch := cropRect(src, c.x0, c.y0, c.x1, c.y1, 255)
+			patch = resizeReflowPatch(patch, w, m.fontSize, th)
+			pasteGray(dst, patch, x, s.y)
+			x += w
 		}
 	}
 	return pages
 }
 
-// resizeReflowPatch 缩放字形；二值输入缩放后重新二值化，避免插值灰边进入输出。
+// resizeReflowPatch 缩放字符位图；二值输入缩放后重新二值化，避免插值灰边。
 func resizeReflowPatch(patch *image.Gray, w, h int, th byte) *image.Gray {
 	srcW, srcH := patch.Bounds().Dx(), patch.Bounds().Dy()
 	if srcW == w && srcH == h {

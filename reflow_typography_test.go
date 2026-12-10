@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// 排版类测试：字号、段首缩进、两端对齐、段落合并。
-// 这些断言直接检查输出像素几何，而不是只比较配置文件。
+// 排版类测试：字号、段首缩进、按真实字宽流式排版、段落合并、连通域字符提取。
+// 这些断言直接检查输出像素几何或提取结果，而不是只比较配置文件。
 
 type inkBand struct {
 	x0, x1 int
@@ -105,7 +105,6 @@ func TestReflowFontSizeScalesGlyphs(t *testing.T) {
 	a := RenderPages(base, image.Image(textPage()), 0)
 	d := *base
 	d.ReflowFontSize = 24
-	d.ReflowScale = 1.0
 	b := RenderPages(&d, image.Image(textPage()), 0)
 	if len(a) == 0 || len(b) == 0 {
 		t.Fatal("字号测试无输出")
@@ -157,12 +156,12 @@ func TestReflowParagraphIndent(t *testing.T) {
 	}
 }
 
-// 流式排版：固定字格下，段内所有非末行右端应一致（长短差不超过一个字格）。
+// 按真实字宽流式排版：非末行都填到接近可用行宽，左端对齐，段末行自然短。
 func TestReflowFlowLinesAreUniform(t *testing.T) {
 	c := reflowTestConfig()
 	c.TargetW, c.TargetH = 600, 400
-	c.ReflowFontSize = 12    // 使字数不能整除每行容量，段末行自然短
-	c.ReflowIndentChars = 0  // 本测试只验证流式齐行，缩进由单独用例覆盖
+	c.ReflowFontSize = 12  // 使字数不能整除每行容量，段末行自然短
+	c.ReflowIndentChars = 0 // 本测试只验证流式齐行，缩进由单独用例覆盖
 	pages := RenderPages(c, image.Image(shortLinePage()), 0)
 	if len(pages) == 0 {
 		t.Fatal("流式排版测试无输出")
@@ -171,14 +170,12 @@ func TestReflowFlowLinesAreUniform(t *testing.T) {
 	if len(bands) < 3 {
 		t.Fatalf("需要至少 3 行输出（含段末短行），得到 %d 行", len(bands))
 	}
-	cellW := c.ReflowFontSize + c.ReflowWordGap
-	if cellW < 1 {
-		cellW = pages[0].Reflow.FontSize + c.ReflowWordGap
-	}
+	// 可变字宽下行宽按字符累加，末字的宽度决定余量，容差取两个字宽。
+	tol := c.ReflowFontSize*2 + 4
 	full := bands[:len(bands)-1]
 	for i := 1; i < len(full); i++ {
-		if absInt(full[i].x1-full[0].x1) > cellW+2 {
-			t.Fatalf("第 %d 行右端 %d 与首行 %d 相差超过一个字格（长短不齐）", i+1, full[i].x1, full[0].x1)
+		if absInt(full[i].x1-full[0].x1) > tol {
+			t.Fatalf("第 %d 行右端 %d 与首行 %d 相差超过容差（长短不齐）", i+1, full[i].x1, full[0].x1)
 		}
 		if absInt(full[i].x0-full[0].x0) > 2 {
 			t.Fatalf("第 %d 行起点 %d 与首行 %d 不对齐", i+1, full[i].x0, full[0].x0)
@@ -190,12 +187,12 @@ func TestReflowFlowLinesAreUniform(t *testing.T) {
 	}
 }
 
-// 字级提取：应真的从扫描图里抠出大量独立字形，而不是整行搬过来。
+// 字符提取：应真的从扫描图里抠出大量独立字符，而不是整行搬过来。
 func TestReflowExtractsGlyphs(t *testing.T) {
 	c := reflowTestConfig()
 	pages := RenderPages(c, image.Image(textPage()), 0)
 	if pages[0].Reflow.Glyphs < 100 {
-		t.Fatalf("字级提取数量异常: %d，期望 >=100", pages[0].Reflow.Glyphs)
+		t.Fatalf("字符提取数量异常: %d，期望 >=100", pages[0].Reflow.Glyphs)
 	}
 	if pages[0].Reflow.Paragraphs < 1 {
 		t.Fatal("未识别出段落")
@@ -221,5 +218,55 @@ func TestReflowMergesShortSourceLines(t *testing.T) {
 	}
 	if pages[0].Reflow.Paragraphs != 1 {
 		t.Fatalf("期望识别出 1 段，实际 %d", pages[0].Reflow.Paragraphs)
+	}
+}
+
+// 按真实字宽排版：全角占一字高宽、半角占一半，不再强行等宽。
+func TestCharOutWKeepsRealWidth(t *testing.T) {
+	const inkH = 20
+	full := reflowChar{x0: 0, x1: 20, y0: 0, y1: inkH, kind: reflowCharInk} // 全角：宽 ≈ 字高
+	half := reflowChar{x0: 0, x1: 10, y0: 0, y1: inkH, kind: reflowCharInk} // 半角：宽 ≈ 半字高
+	if w := charOutW(full, 40); w != 40 {
+		t.Fatalf("全角字符在字号 40 下应占 40px，得到 %d", w)
+	}
+	if w := charOutW(half, 40); w != 20 {
+		t.Fatalf("半角字符在字号 40 下应占 20px（真实字宽），得到 %d", w)
+	}
+}
+
+// 连通域聚类：一个汉字的多个部件应合并成一个字符，且 y 范围统一取整行墨带。
+func TestGroupReflowCharsMergesParts(t *testing.T) {
+	const inkH = 20
+	band := reflowBand{y0: 0, y1: inkH}
+	// 前两块是一个汉字的左右部件（间隙 2px），第三块是下一个独立汉字（间隙 20px）
+	blobs := []reflowBlob{
+		{x0: 0, y0: 0, x1: 9, y1: 20, area: 120},
+		{x0: 11, y0: 0, x1: 20, y1: 20, area: 110},
+		{x0: 40, y0: 0, x1: 59, y1: 20, area: 220},
+	}
+	chars := groupReflowChars(blobs, inkH, band)
+	if len(chars) != 2 {
+		t.Fatalf("应聚成 2 个字符（前两部件合并），实际 %d", len(chars))
+	}
+	if w := chars[0].x1 - chars[0].x0; w != 20 {
+		t.Fatalf("合并后字符宽应为 20，实际 %d", w)
+	}
+	if chars[0].y0 != band.y0 || chars[0].y1 != band.y1 {
+		t.Fatal("字符 y 范围应统一取整行墨带，避免缩放变形")
+	}
+}
+
+// 连通域聚类：两个相邻汉字即使贴得很近，也不能被吞成一个字符。
+func TestGroupReflowCharsNoSwallowNeighbors(t *testing.T) {
+	const inkH = 20
+	band := reflowBand{y0: 0, y1: inkH}
+	// 间隙只有 1px：合并后会达 41px ≈ 两字高，必须被宽度约束拒绝
+	blobs := []reflowBlob{
+		{x0: 0, y0: 0, x1: 20, y1: 20, area: 400},
+		{x0: 21, y0: 0, x1: 41, y1: 20, area: 400},
+	}
+	chars := groupReflowChars(blobs, inkH, band)
+	if len(chars) != 2 {
+		t.Fatalf("相邻两字不应被吞成一个，实际聚成 %d 个", len(chars))
 	}
 }
