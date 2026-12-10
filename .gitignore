@@ -16,3 +16,6 @@ outputs/
 # 编辑器 / 系统文件
 .DS_Store
 Thumbs.db
+
+# 发布产物（Release 附件用，不入库）
+dist/
