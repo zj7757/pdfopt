@@ -52,7 +52,7 @@ type ExportJob struct {
 	Total    int    `json:"total"`
 	Done     int    `json:"done"`
 	Message  string `json:"message"`
-	Output      string `json:"output"`
+	Output   string `json:"output"`
 	OutputPages int    `json:"outputPages"`
 	Started     int64  `json:"started"`
 	Finished    int64  `json:"finished"`
@@ -681,6 +681,9 @@ func (a *App) runExport(job *ExportJob, srcPath, out string, cfg *Config) {
 	job.mu.Lock()
 	job.Total = n
 	job.mu.Unlock()
+	// 源 PDF 的目录/书签要跟着重排后的页码走；先读出来，按输出映射改写。
+	toc, _ := doc.ToC()
+	mapping := NewPageMapping()
 
 	w, err := NewPDFWriter(out, n, cfg.OutputDPI, cfg.JPEGQuality)
 	if err != nil {
@@ -708,6 +711,7 @@ func (a *App) runExport(job *ExportJob, srcPath, out string, cfg *Config) {
 				set("error", fmt.Sprintf("第 %d 页写入失败: %v", i+1, err), i)
 				return
 			}
+			mapping.Add(i)
 			rendered++
 		}
 		if i%5 == 0 || i == n-1 {
@@ -717,6 +721,7 @@ func (a *App) runExport(job *ExportJob, srcPath, out string, cfg *Config) {
 			set("running", msg, i+1)
 		}
 	}
+	w.SetOutline(RemapOutline(toc, mapping))
 	if err = w.Close("pdfopt optimized"); err != nil {
 		set("error", "收尾写入失败: "+err.Error(), n)
 		return

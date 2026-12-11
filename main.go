@@ -208,6 +208,9 @@ func runCLI(in, out, cfgPath, presetName string, dpi float64, limit int) error {
 	if limit > 0 && limit < n {
 		n = limit
 	}
+	// 目录/书签指向源页；导出时记录源页到输出页的映射，收尾时按新页码重写。
+	toc, _ := doc.ToC()
+	mapping := NewPageMapping()
 	w, err := NewPDFWriter(out, n, cfg.OutputDPI, cfg.JPEGQuality)
 	if err != nil {
 		return err
@@ -232,12 +235,14 @@ func runCLI(in, out, cfgPath, presetName string, dpi float64, limit int) error {
 			if e := w.AddPage(res); e != nil {
 				return fmt.Errorf("第 %d 页写入失败: %w", i+1, e)
 			}
+			mapping.Add(i)
 			rendered++
 		}
 		if (i+1)%100 == 0 || i+1 == n {
 			fmt.Printf("  已处理 %d/%d 源页（已写出 %d 页）\n", i+1, n, rendered)
 		}
 	}
+	w.SetOutline(RemapOutline(toc, mapping))
 	if err := w.Close("pdfopt optimized"); err != nil {
 		return err
 	}

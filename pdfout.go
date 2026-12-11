@@ -9,6 +9,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"os"
+	"strings"
 )
 
 // EncodeResult 是一次处理结果的编码产物。
@@ -124,6 +125,7 @@ type PDFWriter struct {
 	dpi     float64
 	quality int
 	done    int
+	outline []OutlineItem // 已按输出页编号重映射的目录/书签
 }
 
 func NewPDFWriter(path string, totalPages int, dpi float64, quality int) (*PDFWriter, error) {
@@ -162,11 +164,14 @@ func (w *PDFWriter) ensureOffset(id int) {
 func (w *PDFWriter) endObj() { w.writeString("endobj\n") }
 
 func (w *PDFWriter) init() {
-	// 1: Catalog。Pages 对象延后到 Close 写，因为文字重排会让一个源页
-	// 生成多页，导出前无法预知实际页数。
-	w.beginObj(1)
-	w.writeString("<< /Type /Catalog /Pages 2 0 R >>\n")
-	w.endObj()
+	// Catalog 与 Pages 都延后到 Close 写：文字重排会让一个源页生成多页，
+	// 且目录对象要等所有页写完才能分配到对象号。这里保留空实现兼容旧调用。
+}
+
+// SetOutline 写入输出 PDF 的目录/书签。Page 必须是 0-based 输出页编号，
+// 由 RemapOutline 根据源页到输出页的映射换算得到。
+func (w *PDFWriter) SetOutline(items []OutlineItem) {
+	w.outline = append([]OutlineItem(nil), items...)
 }
 
 // writePages 按真实写入页数补上 /Pages 对象（Kid 编号：3+3i 为 Page 对象）。
@@ -181,6 +186,155 @@ func (w *PDFWriter) writePages() {
 	w.writeString(kids.String())
 	w.endObj()
 	w.total = w.done
+}
+
+// writeCatalog 补写 Catalog；必须在 Pages 与 Outlines 都就位后写。
+func (w *PDFWriter) writeCatalog(outlineID int) {
+	w.beginObj(1)
+	var b strings.Builder
+	b.WriteString("<< /Type /Catalog /Pages 2 0 R")
+	if outlineID > 0 {
+		fmt.Fprintf(&b, " /Outlines %d 0 R", outlineID)
+	}
+	b.WriteString(" >>\n")
+	w.writeString(b.String())
+	w.endObj()
+}
+
+// writeOutline 把目录/书签写成 PDF 对象树，返回 /Outlines 根对象号；无目录时返回 0。
+// 对象号从当前末尾分配，因此不会影响已经写好的页面对象（3+3i / 4+3i / 5+3i）。
+func (w *PDFWriter) writeOutline() int {
+	n := len(w.outline)
+	if n == 0 {
+		return 0
+	}
+	rootID := len(w.offsets)
+	ids := make([]int, n)
+	for i := range ids {
+		ids[i] = rootID + 1 + i
+	}
+
+	parent := make([]int, n)
+	prev := make([]int, n)
+	next := make([]int, n)
+	first := make([]int, n)
+	last := make([]int, n)
+	for i := range parent {
+		parent[i], prev[i], next[i], first[i], last[i] = -1, -1, -1, -1, -1
+	}
+	stack := make([]int, 0, n)
+	for i, item := range w.outline {
+		for len(stack) > 0 && w.outline[stack[len(stack)-1]].Level >= item.Level {
+			stack = stack[:len(stack)-1]
+		}
+		if len(stack) > 0 {
+			p := stack[len(stack)-1]
+			parent[i] = p
+			if first[p] < 0 {
+				first[p] = i
+			} else {
+				prev[i] = last[p]
+				next[last[p]] = i
+			}
+			last[p] = i
+		}
+		stack = append(stack, i)
+	}
+
+	// 目录按先序排列，倒序即可累加子树大小。
+	count := make([]int, n)
+	total := 0
+	for i := n - 1; i >= 0; i-- {
+		count[i] = 1
+		for c := first[i]; c >= 0; c = next[c] {
+			count[i] += count[c]
+		}
+		if parent[i] < 0 {
+			total += count[i]
+		}
+	}
+	// 顶层条目同样要用 /Prev /Next 串成链表，否则阅读器只看到第一个顶层书签。
+	firstTop, lastTop := -1, -1
+	for i := 0; i < n; i++ {
+		if parent[i] < 0 {
+			if firstTop < 0 {
+				firstTop = i
+			} else {
+				prev[i] = lastTop
+				next[lastTop] = i
+			}
+			lastTop = i
+		}
+	}
+
+	w.beginObj(rootID)
+	var root strings.Builder
+	root.WriteString("<< /Type /Outlines")
+	if firstTop >= 0 {
+		fmt.Fprintf(&root, " /First %d 0 R /Last %d 0 R", ids[firstTop], ids[lastTop])
+	}
+	fmt.Fprintf(&root, " /Count %d >>\n", total)
+	w.writeString(root.String())
+	w.endObj()
+
+	for i, item := range w.outline {
+		w.beginObj(ids[i])
+		var b strings.Builder
+		b.WriteString("<< /Title ")
+		b.WriteString(pdfString(item.Title))
+		if parent[i] >= 0 {
+			fmt.Fprintf(&b, " /Parent %d 0 R", ids[parent[i]])
+		}
+		if prev[i] >= 0 {
+			fmt.Fprintf(&b, " /Prev %d 0 R", ids[prev[i]])
+		}
+		if next[i] >= 0 {
+			fmt.Fprintf(&b, " /Next %d 0 R", ids[next[i]])
+		}
+		if first[i] >= 0 {
+			fmt.Fprintf(&b, " /First %d 0 R /Last %d 0 R", ids[first[i]], ids[last[i]])
+		}
+		if item.Page >= 0 && item.Page < w.done {
+			// 页面对象编号固定为 3+3i；/Fit 避免源页与输出页尺寸不同导致坐标错位。
+			fmt.Fprintf(&b, " /Dest [%d 0 R /Fit]", 3+3*item.Page)
+		} else if item.URI != "" {
+			fmt.Fprintf(&b, " /A << /S /URI /URI %s >>", pdfString(item.URI))
+		}
+		openCount := 0
+		if first[i] >= 0 {
+			openCount = count[i] - 1
+		}
+		fmt.Fprintf(&b, " /Count %d >>\n", openCount)
+		w.writeString(b.String())
+		w.endObj()
+	}
+	return rootID
+}
+
+// pdfString 生成 PDF 文本串：纯 ASCII 用字面串，含中文等非 ASCII 时用 UTF-16BE 十六进制串。
+func pdfString(s string) string {
+	ascii := true
+	for _, r := range s {
+		if r < 32 || r > 126 {
+			ascii = false
+			break
+		}
+	}
+	if ascii {
+		return "(" + pdfEscape(s) + ")"
+	}
+	var b strings.Builder
+	b.WriteString("<FEFF")
+	for _, r := range s {
+		if r > 0xFFFF {
+			r -= 0x10000
+			fmt.Fprintf(&b, "%04X%04X", 0xD800+(r>>10), 0xDC00+(r&0x3FF))
+		} else {
+			fmt.Fprintf(&b, "%04X", r)
+		}
+	}
+	b.WriteString(">")
+	return b.String()
 }
 
 // AddPage 写入一页。res 必须是 Render 的输出（预览与导出共用）。
@@ -232,6 +386,8 @@ func (w *PDFWriter) Close(title string) error {
 		w.init()
 	}
 	w.writePages()
+	outlineID := w.writeOutline()
+	w.writeCatalog(outlineID)
 	// Info 对象
 	idInfo := len(w.offsets)
 	w.beginObj(idInfo)
