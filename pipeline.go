@@ -24,6 +24,16 @@ type PageResult struct {
 	// Reflow 是本页文字重排的真实执行结果（页数 / 缩放 / 栏数）。
 	// 一页源页可能对应多个输出页，RenderPages 返回全部页面，Render 返回第一页。
 	Reflow ReflowInfo
+
+	// TextLines 是重排后每一行在输出页上的像素框，供双层 PDF 放置隐藏文字。
+	// OCR 是这些行的识别结果，由导出阶段按需填充。
+	TextLines []TextLineBox
+	OCR       []OcrTextLine
+}
+
+// TextLineBox 是重排后一行文字在输出页上的像素范围。
+type TextLineBox struct {
+	X, Y, W, H int
 }
 
 func (r PageResult) IsColor() bool { return r.Color != nil }
@@ -56,6 +66,8 @@ type nodeRun struct {
 	Reflow ReflowInfo
 	// Extra 是文字重排产生的额外输出页；Gray 始终是第 1 页。
 	Extra []*image.Gray
+	// TextLines 与 allPages() 的顺序一一对应：每个输出页的行框。
+	TextLines [][]TextLineBox
 }
 
 func (r nodeRun) pageResult() PageResult {
@@ -73,7 +85,11 @@ func (r nodeRun) pageResults() []PageResult {
 		if i > 0 {
 			info.Applied = true
 		}
-		out = append(out, PageResult{Gray: g, Deskew: r.Deskew, Dewarp: r.Dewarp, Reflow: info})
+		var lines []TextLineBox
+		if i < len(r.TextLines) {
+			lines = r.TextLines[i]
+		}
+		out = append(out, PageResult{Gray: g, Deskew: r.Deskew, Dewarp: r.Dewarp, Reflow: info, TextLines: lines})
 	}
 	return out
 }
@@ -257,9 +273,10 @@ func runGrayNodesFrom(cfg *Config, pageIndex int, stopBefore string, startIdx in
 		case NodeReflow:
 			if cfg.ReflowEnabled {
 				var out []*image.Gray
+				var lines [][]TextLineBox
 				var info ReflowInfo
 				for _, p := range run.allPages() {
-					pages, inf := reflowGray(p, cfg)
+					pages, inf, pageLines := reflowGray(p, cfg)
 					if len(pages) == 0 {
 						continue
 					}
@@ -267,9 +284,11 @@ func runGrayNodesFrom(cfg *Config, pageIndex int, stopBefore string, startIdx in
 						info = inf
 					}
 					out = append(out, pages...)
+					lines = append(lines, pageLines...)
 				}
 				if len(out) > 0 {
 					run.setPages(out)
+					run.TextLines = lines
 					info.Applied = true
 					info.Pages = len(out)
 					run.Reflow = info

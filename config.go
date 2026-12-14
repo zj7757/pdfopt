@@ -143,6 +143,10 @@ type Config struct {
 
 	// 11) 输出 JPEG 质量（1..100）。100 为无损 PNG(Flate) 路径，保证像素级一致
 	JPEGQuality int `json:"jpegQuality"`
+
+	// 导出时叠加 OCR 隐藏文字层，生成可搜索/可复制的双层 PDF。
+	// 仅在文字重排开启时有效：行框由重排阶段给出，OCR 只负责识别每行文字。
+	DualLayer bool `json:"dualLayer"`
 }
 
 // isCoverPage 判断该页是否走「封面直通」分支。
@@ -329,10 +333,10 @@ func Presets() []Preset {
 	// 文字重排：OCR 风格字符提取 + 流式排版，段首空两个字，四周留白。
 	r := p
 	r.ReflowEnabled = true
-	r.ReflowFontSize = 0      // 自动：沿用源页字高
-	r.ReflowLineGap = 10      // 行高 = 字号 + 行间距
-	r.ReflowIndentChars = 2   // 段首空两个字
-	r.ReflowMarginTop = 48    // 与 DefaultConfig 一致：上下 48、左右 64
+	r.ReflowFontSize = 0    // 自动：沿用源页字高
+	r.ReflowLineGap = 10    // 行高 = 字号 + 行间距
+	r.ReflowIndentChars = 2 // 段首空两个字
+	r.ReflowMarginTop = 48  // 与 DefaultConfig 一致：上下 48、左右 64
 	r.ReflowMarginBottom = 48
 	r.ReflowMarginLeft = 64
 	r.ReflowMarginRight = 64

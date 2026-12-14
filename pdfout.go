@@ -9,6 +9,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"os"
+	"sort"
 	"strings"
 )
 
@@ -116,16 +117,40 @@ func encodeGrayPage(g *image.Gray, quality int) (*EncodeResult, error) {
 // PDFWriter 是一个流式的最小 PDF 1.4 写出器：每页一个图像 XObject
 // （常规页 /DeviceGray，封面直通页 /DeviceRGB，逐页可不同）。
 // 采用流式写入，避免把 820 页像素全部堆在内存里。
+// 对象号布局：1 Catalog、2 Pages、3-7 隐藏文字字体、10 起每页 3 个对象。
+// 页面从 10 起编号，给字体留出固定对象号，避免写完页面后再回头改资源字典。
+const (
+	objCatalog   = 1
+	objPages     = 2
+	objFont      = 3
+	objCIDFont   = 4
+	objFontDesc  = 5
+	objFontFile  = 6
+	objToUnicode = 7
+	objPageBase  = 10
+)
+
+func pageObjID(i int) int { return objPageBase + 3*i }
+
 type PDFWriter struct {
-	f       *os.File
-	bw      *bufio.Writer
-	offsets []int64 // 对象偏移，索引 0 保留（free object）
-	pos     int64
-	total   int
-	dpi     float64
-	quality int
-	done    int
-	outline []OutlineItem // 已按输出页编号重映射的目录/书签
+	f             *os.File
+	bw            *bufio.Writer
+	offsets       []int64 // 对象偏移，索引 0 保留（free object）
+	pos           int64
+	total         int
+	dpi           float64
+	quality       int
+	done          int
+	outline       []OutlineItem // 已按输出页编号重映射的目录/书签
+	withTextLayer bool
+	usedRunes     map[rune]bool
+}
+
+// EnableTextLayer 让每页资源字典引用隐藏文字字体，并在 Close 时写入字体对象。
+// 必须在 AddPage 之前调用。
+func (w *PDFWriter) EnableTextLayer() {
+	w.withTextLayer = true
+	w.usedRunes = make(map[rune]bool)
 }
 
 func NewPDFWriter(path string, totalPages int, dpi float64, quality int) (*PDFWriter, error) {
@@ -174,13 +199,13 @@ func (w *PDFWriter) SetOutline(items []OutlineItem) {
 	w.outline = append([]OutlineItem(nil), items...)
 }
 
-// writePages 按真实写入页数补上 /Pages 对象（Kid 编号：3+3i 为 Page 对象）。
+// writePages 按真实写入页数补上 /Pages 对象（Kid 编号：pageObjID(i)）。
 func (w *PDFWriter) writePages() {
 	w.beginObj(2)
 	var kids bytes.Buffer
 	kids.WriteString(fmt.Sprintf("<< /Type /Pages /Count %d /Kids [", w.done))
 	for i := 0; i < w.done; i++ {
-		kids.WriteString(fmt.Sprintf("%d 0 R ", 3+3*i))
+		kids.WriteString(fmt.Sprintf("%d 0 R ", pageObjID(i)))
 	}
 	kids.WriteString("] >>\n")
 	w.writeString(kids.String())
@@ -202,7 +227,7 @@ func (w *PDFWriter) writeCatalog(outlineID int) {
 }
 
 // writeOutline 把目录/书签写成 PDF 对象树，返回 /Outlines 根对象号；无目录时返回 0。
-// 对象号从当前末尾分配，因此不会影响已经写好的页面对象（3+3i / 4+3i / 5+3i）。
+// 对象号从当前末尾分配，因此不会影响已经写好的页面对象（10+3i 起）。
 func (w *PDFWriter) writeOutline() int {
 	n := len(w.outline)
 	if n == 0 {
@@ -295,8 +320,8 @@ func (w *PDFWriter) writeOutline() int {
 			fmt.Fprintf(&b, " /First %d 0 R /Last %d 0 R", ids[first[i]], ids[last[i]])
 		}
 		if item.Page >= 0 && item.Page < w.done {
-			// 页面对象编号固定为 3+3i；/Fit 避免源页与输出页尺寸不同导致坐标错位。
-			fmt.Fprintf(&b, " /Dest [%d 0 R /Fit]", 3+3*item.Page)
+			// /Fit 避免源页与输出页尺寸不同导致坐标错位。
+			fmt.Fprintf(&b, " /Dest [%d 0 R /Fit]", pageObjID(item.Page))
 		} else if item.URI != "" {
 			fmt.Fprintf(&b, " /A << /S /URI /URI %s >>", pdfString(item.URI))
 		}
@@ -347,7 +372,7 @@ func (w *PDFWriter) AddPage(res PageResult) error {
 		return err
 	}
 	i := w.done
-	idPage, idContent, idImage := 3+3*i, 4+3*i, 5+3*i
+	idPage, idContent, idImage := pageObjID(i), pageObjID(i)+1, pageObjID(i)+2
 	pw, ph := res.Width(), res.Height()
 	// MediaBox 单位为 pt：像素 / DPI * 72
 	ptW := float64(pw) * 72.0 / w.dpi
@@ -355,16 +380,26 @@ func (w *PDFWriter) AddPage(res PageResult) error {
 
 	// Page
 	w.beginObj(idPage)
+	resources := fmt.Sprintf("<< /XObject << /Im0 %d 0 R >>", idImage)
+	if w.withTextLayer {
+		resources += fmt.Sprintf(" /Font << /F1 %d 0 R >>", objFont)
+	}
+	resources += " >>"
 	w.writeString(fmt.Sprintf(
-		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.4f %.4f] /Resources << /XObject << /Im0 %d 0 R >> >> /Contents %d 0 R >>\n",
-		ptW, ptH, idImage, idContent))
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.4f %.4f] /Resources %s /Contents %d 0 R >>\n",
+		ptW, ptH, resources, idContent))
 	w.endObj()
 
-	// Contents
-	content := fmt.Sprintf("q\n%.4f 0 0 %.4f 0 0 cm\n/Im0 Do\nQ\n", ptW, ptH)
+	// Contents：图像之后叠加不可见文字层（渲染模式 3）。
+	var content strings.Builder
+	fmt.Fprintf(&content, "q\n%.4f 0 0 %.4f 0 0 cm\n/Im0 Do\nQ\n", ptW, ptH)
+	if w.withTextLayer {
+		appendOCRText(&content, res.OCR, w.dpi, ptH, w.usedRunes)
+	}
+	contentBytes := content.String()
 	w.beginObj(idContent)
-	w.writeString(fmt.Sprintf("<< /Length %d >>\nstream\n", len(content)))
-	w.writeString(content)
+	w.writeString(fmt.Sprintf("<< /Length %d >>\nstream\n", len(contentBytes)))
+	w.writeString(contentBytes)
 	w.writeString("endstream\n")
 	w.endObj()
 
@@ -381,11 +416,132 @@ func (w *PDFWriter) AddPage(res PageResult) error {
 	return nil
 }
 
+// appendOCRText 把逐行 OCR 结果写成不可见文字。PDF 原点在左下角，
+// 所以 y 要翻过来；横向缩放让文字步进与重排后的字位对齐，便于准确选中复制。
+func appendOCRText(b *strings.Builder, lines []OcrTextLine, dpi, pageH float64, used map[rune]bool) {
+	scale := 72.0 / dpi
+	for _, line := range lines {
+		text := strings.TrimSpace(line.Text)
+		if text == "" {
+			continue
+		}
+		for _, r := range text {
+			if used != nil {
+				used[r] = true
+			}
+		}
+		x := float64(line.X) * scale
+		y := pageH - float64(line.Y+line.H)*scale
+		fontSize := float64(line.H) * scale * 0.8
+		if fontSize < 1 {
+			fontSize = 1
+		}
+		natural := ocrNaturalWidth(text) * fontSize
+		hz := 100.0
+		if natural > 0 {
+			hz = float64(line.W) * scale / natural * 100
+		}
+		if hz < 20 {
+			hz = 20
+		}
+		if hz > 500 {
+			hz = 500
+		}
+		fmt.Fprintf(b, "BT\n/F1 %.2f Tf\n3 Tr\n%.2f Tz\n1 0 0 1 %.2f %.2f Tm\n%s Tj\nET\n",
+			fontSize, hz, x, y, pdfHexUTF16(text))
+	}
+}
+
+// ocrNaturalWidth 返回 Occulta 字体下的近似字宽（单位 em）：
+// CJK/全角按 1em，其余按 0.5em，足够把文字拉伸到与图像行宽一致。
+func ocrNaturalWidth(s string) float64 {
+	w := 0.0
+	for _, r := range s {
+		if r >= 0x2E80 {
+			w++
+		} else {
+			w += 0.5
+		}
+	}
+	return w
+}
+
+func pdfHexUTF16(s string) string {
+	var b strings.Builder
+	b.WriteString("<")
+	for _, r := range s {
+		if r > 0xFFFF {
+			r -= 0x10000
+			fmt.Fprintf(&b, "%04X%04X", 0xD800+(r>>10), 0xDC00+(r&0x3FF))
+		} else {
+			fmt.Fprintf(&b, "%04X", r)
+		}
+	}
+	b.WriteString(">")
+	return b.String()
+}
+
+// writeFonts 写入 Occulta 无字形字体与 ToUnicode 表。文字不可见但可被检索/复制。
+func (w *PDFWriter) writeFonts() {
+	if !w.withTextLayer {
+		return
+	}
+	font := occulta
+	if len(font) == 0 {
+		font = occultaFont
+	}
+	if len(font) == 0 {
+		return
+	}
+	w.beginObj(objFontFile)
+	var fb strings.Builder
+	fmt.Fprintf(&fb, "<< /Length %d /Length1 %d >>\nstream\n", len(font), len(font))
+	w.writeString(fb.String())
+	w.writeBytes(font)
+	w.writeString("\nendstream\n")
+	w.endObj()
+
+	w.beginObj(objFontDesc)
+	w.writeString(fmt.Sprintf("<< /Type /FontDescriptor /FontName /Occulta /Flags 4 /FontBBox [0 -1000 1000 1000] /ItalicAngle 0 /Ascent 1000 /Descent -1000 /CapHeight 700 /StemV 80 /FontFile2 %d 0 R >>\n", objFontFile))
+	w.endObj()
+
+	w.beginObj(objCIDFont)
+	w.writeString(fmt.Sprintf("<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Occulta /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor %d 0 R /DW 1000 >>\n", objFontDesc))
+	w.endObj()
+
+	runes := make([]rune, 0, len(w.usedRunes))
+	for r := range w.usedRunes {
+		if r <= 0xFFFF {
+			runes = append(runes, r)
+		}
+	}
+	sort.Slice(runes, func(i, j int) bool { return runes[i] < runes[j] })
+	var cm strings.Builder
+	cm.WriteString("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n")
+	cm.WriteString("/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n")
+	cm.WriteString("/CMapName /pdfopt-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n")
+	fmt.Fprintf(&cm, "%d beginbfchar\n", len(runes))
+	for _, r := range runes {
+		fmt.Fprintf(&cm, "<%04X> <%04X>\n", r, r)
+	}
+	cm.WriteString("endbfchar\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n")
+	w.beginObj(objToUnicode)
+	w.writeString(fmt.Sprintf("<< /Length %d >>\nstream\n", cm.Len()))
+	w.writeString(cm.String())
+	w.writeString("endstream\n")
+	w.endObj()
+
+	w.beginObj(objFont)
+	w.writeString(fmt.Sprintf("<< /Type /Font /Subtype /Type0 /BaseFont /Occulta /Encoding /Identity-H /DescendantFonts [%d 0 R] /ToUnicode %d 0 R >>\n", objCIDFont, objToUnicode))
+	w.endObj()
+}
+
 func (w *PDFWriter) Close(title string) error {
 	if w.done == 0 {
 		w.init()
 	}
 	w.writePages()
+	w.writeFonts()
 	outlineID := w.writeOutline()
 	w.writeCatalog(outlineID)
 	// Info 对象

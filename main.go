@@ -85,6 +85,7 @@ func main() {
 	cliPreset := flag.String("preset", "", "[CLI] 预设名，如 黑白二值（Otsu）")
 	cliDPI := flag.Float64("dpi", 0, "[CLI] 渲染 DPI（0=原生分辨率）")
 	cliPages := flag.Int("pages", 0, "[CLI] 只处理前 N 页（0=全部）")
+	cliDual := flag.Bool("dual-layer", false, "[CLI] 重排后做 OCR，输出可搜索的双层 PDF")
 	showVersion := flag.Bool("version", false, "显示版本与内嵌界面信息后退出")
 	flag.Parse()
 
@@ -98,7 +99,7 @@ func main() {
 	}
 
 	if *cliIn != "" {
-		if err := runCLI(*cliIn, *cliOut, *cliCfg, *cliPreset, *cliDPI, *cliPages); err != nil {
+		if err := runCLI(*cliIn, *cliOut, *cliCfg, *cliPreset, *cliDPI, *cliPages, *cliDual); err != nil {
 			fmt.Fprintln(os.Stderr, "错误:", err)
 			os.Exit(1)
 		}
@@ -161,7 +162,7 @@ func openBrowser(url string) error {
 	return cmd.Start()
 }
 
-func runCLI(in, out, cfgPath, presetName string, dpi float64, limit int) error {
+func runCLI(in, out, cfgPath, presetName string, dpi float64, limit int, dualLayer bool) error {
 	cfg := DefaultConfig()
 	if presetName != "" {
 		found := false
@@ -188,6 +189,9 @@ func runCLI(in, out, cfgPath, presetName string, dpi float64, limit int) error {
 		cfg.DPI = dpi
 	}
 	cfg.Normalize()
+	if dualLayer {
+		cfg.DualLayer = true
+	}
 	if out == "" {
 		// 与 Web 下载保持一致：<原文件名>eink.pdf
 		out = filepath.Join("outputs", defaultOutputName(in))
@@ -215,6 +219,9 @@ func runCLI(in, out, cfgPath, presetName string, dpi float64, limit int) error {
 	if err != nil {
 		return err
 	}
+	if cfg.DualLayer && cfg.ReflowEnabled {
+		w.EnableTextLayer()
+	}
 	start := time.Now()
 	rendered := 0
 	for i := 0; i < n; i++ {
@@ -232,6 +239,9 @@ func runCLI(in, out, cfgPath, presetName string, dpi float64, limit int) error {
 			return fmt.Errorf("第 %d 页渲染失败: %w", i+1, e)
 		}
 		for _, res := range RenderPages(&cfg, src, i) {
+			if e := buildTextLayer(&res, &cfg); e != nil {
+				return fmt.Errorf("第 %d 页 OCR 失败: %w", i+1, e)
+			}
 			if e := w.AddPage(res); e != nil {
 				return fmt.Errorf("第 %d 页写入失败: %w", i+1, e)
 			}

@@ -154,7 +154,7 @@ func TestCLIExportRemapsOutlineAfterReflow(t *testing.T) {
 		t.Fatalf("测试前置条件失败：源页应被重排成多页，得到 %d", firstSourcePages)
 	}
 
-	if err := runCLI(src, out, cfgPath, "", 0, 0); err != nil {
+	if err := runCLI(src, out, cfgPath, "", 0, 0, false); err != nil {
 		t.Fatalf("CLI 导出失败: %v", err)
 	}
 	doc, err := fitz.New(out)

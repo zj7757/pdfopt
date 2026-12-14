@@ -730,6 +730,9 @@
       <h3>导出 PDF</h3>
       <div class="desc" style="margin:0 0 6px">确认参数后导出整份文档。</div>
       <input type="text" class="out-input" id="outPath" placeholder="输出文件路径（留空用默认）">
+      <label class="desc" style="display:flex;align-items:center;gap:6px;margin:6px 0">
+        <input type="checkbox" id="dualLayer"> 制作双层 PDF（OCR 隐藏文字层，仅重排时生效）
+      </label>
       <button class="btn primary" id="btnExport" style="width:100%" disabled>导出优化后的 PDF</button>
       <div class="progress"><i id="progBar"></i></div>
       <div class="msg" id="exportMsg">尚未开始导出。</div>
@@ -843,7 +846,7 @@ const RANGES = ['gamma','blackPoint','whitePoint','darken','binarizeThresh','ada
 const CHECKS = ['levelsEnabled','binarize','inkGuard','boldEnabled','cropEnabled','fitEnabled',
   'coverPassthrough','coverKeepOriginalSize','dewarpEnabled','dewarpEqualize',
   'deskewEnabled','deskewKeepSize','deskewCover',
-  'reflowEnabled'];
+  'reflowEnabled','dualLayer'];
 // 文字重排只保留字号、行间距、段首缩进；页内边距交给切边节点，
 // 分栏、排版模式、缩放、字距、墨迹阈值、页数上限、插图开关全部收进内部策略。
 const OTHERS = ['binarizeMethod','targetW','targetH','outputDPI','dpi','geometryOrder',

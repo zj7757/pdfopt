@@ -198,8 +198,18 @@ pdfopt.exe -in input.pdf -out output.pdf -config example-config.json -pages 20
 | `-preset` | 预设名，如 `黑白二值（Otsu）` |
 | `-dpi` | 渲染 DPI，0 = 原生分辨率 |
 | `-pages` | 只处理前 N 页，0 = 全部 |
+| `-dual-layer` | 文字重排后做 OCR，输出可搜索/可复制的双层 PDF |
 
 完整配置字段见 `example-config.json`。
+
+### 双层 PDF（OCR 隐藏文字层）
+
+开启文字重排后，可在右栏勾选「制作双层 PDF」，或在 CLI 加 `-dual-layer`。重排阶段已经知道每一行在输出页上的精确位置，OCR 只负责识别这些行的文字，再以 PDF 渲染模式 3（不可见文字）叠加回原页：
+
+- 桌面外观与单层导出完全一致，文字可检索、可选中复制；
+- 使用 RapidOCR（PP-OCRv3 ONNX，Apache-2.0）纯 CPU 推理，模型与运行库内嵌在可执行文件中，首次使用时释放到用户缓存目录；
+- Windows/Linux x64 均可运行，Linux 需要系统提供 `libstdc++6` 等基础运行库。
+- 隐藏文字字体使用 OCRmyPDF 的 Occulta（MPL-2.0）。
 
 ## 项目结构
 

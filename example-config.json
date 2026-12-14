@@ -57,5 +57,6 @@
   "targetW": 1404,
   "targetH": 1872,
   "outputDPI": 227,
-  "jpegQuality": 100
+  "jpegQuality": 100,
+  "dualLayer": false
 }

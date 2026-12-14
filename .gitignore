@@ -21,3 +21,5 @@ Thumbs.db
 
 # 发布产物（Release 附件用，不入库）
 dist/
+
+!testdata/*.jpg

@@ -149,12 +149,12 @@ type reflowBand struct {
 }
 
 // reflowGray 返回重排后的输出页列表；无有效文字时返回 nil 表示不改动原图。
-func reflowGray(g *image.Gray, cfg *Config) ([]*image.Gray, ReflowInfo) {
+func reflowGray(g *image.Gray, cfg *Config) ([]*image.Gray, ReflowInfo, [][]TextLineBox) {
 	info := ReflowInfo{Applied: true, Pages: 1, Scale: 1, OutputColumns: 1}
 	th := byte(reflowInkThreshold)
 	w, h := g.Bounds().Dx(), g.Bounds().Dy()
 	if w < 16 || h < 16 {
-		return nil, info
+		return nil, info, nil
 	}
 
 	// 源栏自动识别（双栏书刊需要按栏读，否则左右栏会被串成一行）。
@@ -270,7 +270,7 @@ func reflowGray(g *image.Gray, cfg *Config) ([]*image.Gray, ReflowInfo) {
 		}
 	}
 	if len(lines) == 0 {
-		return nil, info
+		return nil, info, nil
 	}
 
 	slots, total := reflowSlots(lines, cfg, m)
@@ -279,13 +279,13 @@ func reflowGray(g *image.Gray, cfg *Config) ([]*image.Gray, ReflowInfo) {
 		limit = reflowMaxPageCap
 		info.Truncated = true
 	}
-	pages := drawReflowPages(g, slots, cfg, m, limit)
+	pages, lineBoxes := drawReflowPages(g, slots, cfg, m, limit)
 	if len(pages) == 0 {
-		return nil, info
+		return nil, info, nil
 	}
 	info.Applied = true
 	info.Pages = len(pages)
-	return pages, info
+	return pages, info, lineBoxes
 }
 
 // dropReflowEdgeLines 去掉书眉、页码、页脚。
@@ -1266,16 +1266,18 @@ func reflowSlots(lines []reflowLine, cfg *Config, m *reflowMetrics) ([]reflowSlo
 	return slots, page + 1
 }
 
-func drawReflowPages(src *image.Gray, slots []reflowSlot, cfg *Config, m *reflowMetrics, count int) []*image.Gray {
+func drawReflowPages(src *image.Gray, slots []reflowSlot, cfg *Config, m *reflowMetrics, count int) ([]*image.Gray, [][]TextLineBox) {
 	if count < 1 {
-		return nil
+		return nil, nil
 	}
 	pages := make([]*image.Gray, count)
+	boxes := make([][]TextLineBox, count)
 	for i := range pages {
 		pages[i] = image.NewGray(image.Rect(0, 0, cfg.TargetW, cfg.TargetH))
 		for k := range pages[i].Pix {
 			pages[i].Pix[k] = 255
 		}
+		boxes[i] = make([]TextLineBox, 0, len(slots)/count+1)
 	}
 	th := byte(reflowInkThreshold)
 	for _, s := range slots {
@@ -1289,9 +1291,11 @@ func drawReflowPages(src *image.Gray, slots []reflowSlot, cfg *Config, m *reflow
 			patch := cropRect(src, c.x0, c.y0, c.x1, c.y1, 255)
 			patch = resizeReflowPatch(patch, max(1, ln.w), max(1, ln.h), th)
 			pasteGray(dst, patch, m.padL, s.y)
+			boxes[s.page] = append(boxes[s.page], TextLineBox{X: m.padL, Y: s.y, W: max(1, ln.w), H: max(1, ln.h)})
 			continue
 		}
 		x := m.padL + ln.indentW
+		lineStart := x
 		for _, c := range ln.chars {
 			w := charOutW(c, m.fontSize)
 			if c.kind == reflowCharSpace {
@@ -1322,8 +1326,11 @@ func drawReflowPages(src *image.Gray, slots []reflowSlot, cfg *Config, m *reflow
 			pasteGray(dst, patch, x, s.y+dy)
 			x += w
 		}
+		boxes[s.page] = append(boxes[s.page], TextLineBox{
+			X: lineStart, Y: s.y, W: max(1, x-lineStart), H: max(1, ln.h),
+		})
 	}
-	return pages
+	return pages, boxes
 }
 
 // resizeReflowPatch 缩放字符位图；二值输入缩放后重新二值化，避免插值灰边。

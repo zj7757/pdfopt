@@ -46,13 +46,13 @@ type App struct {
 }
 
 type ExportJob struct {
-	mu       sync.Mutex
-	ID       string `json:"id"`
-	Status   string `json:"status"` // running | done | error
-	Total    int    `json:"total"`
-	Done     int    `json:"done"`
-	Message  string `json:"message"`
-	Output   string `json:"output"`
+	mu          sync.Mutex
+	ID          string `json:"id"`
+	Status      string `json:"status"` // running | done | error
+	Total       int    `json:"total"`
+	Done        int    `json:"done"`
+	Message     string `json:"message"`
+	Output      string `json:"output"`
 	OutputPages int    `json:"outputPages"`
 	Started     int64  `json:"started"`
 	Finished    int64  `json:"finished"`
@@ -690,6 +690,9 @@ func (a *App) runExport(job *ExportJob, srcPath, out string, cfg *Config) {
 		set("error", "创建输出失败: "+err.Error(), 0)
 		return
 	}
+	if cfg.DualLayer && cfg.ReflowEnabled {
+		w.EnableTextLayer()
+	}
 	start := time.Now()
 	rendered := 0
 	for i := 0; i < n; i++ {
@@ -706,6 +709,11 @@ func (a *App) runExport(job *ExportJob, srcPath, out string, cfg *Config) {
 		}
 		pages := RenderPages(cfg, img, i)
 		for _, res := range pages {
+			if e := buildTextLayer(&res, cfg); e != nil {
+				w.f.Close()
+				set("error", fmt.Sprintf("第 %d 页 OCR 失败: %v", i+1, e), i)
+				return
+			}
 			if err = w.AddPage(res); err != nil {
 				w.f.Close()
 				set("error", fmt.Sprintf("第 %d 页写入失败: %v", i+1, err), i)
